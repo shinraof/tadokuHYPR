@@ -1,5 +1,6 @@
 use crate::commands::cmd_result::CmdResult;
 use crate::services::game_manager::GameManager;
+use crate::services::launchers::texthooker::TexthookerLaunchResult;
 use crate::services::launchers::{
     LaunchCommandPreview, LaunchLogEntry, LaunchLogManager, LaunchOptions,
 };
@@ -9,6 +10,7 @@ use crate::services::runtime::regedit::{
 use crate::services::state::ManagedState;
 use crate::services::stores::env_presets::{EnvPreset, EnvPresetsStore};
 use crate::services::stores::games::{GameLaunchConfig, GamesStore, GamescopeConfig};
+use crate::services::stores::settings::TexthookerSettings;
 use anyhow::Context;
 use std::collections::HashMap;
 use tauri::{AppHandle, Manager};
@@ -142,4 +144,56 @@ pub async fn migrate_game_between_prefixes(
     request: PrefixMigrationRequest,
 ) -> CmdResult<PrefixMigrationResult> {
     Ok(regedit::migrate_game_between_prefixes(&app_handle, request).await?)
+}
+
+#[tauri::command]
+pub fn get_texthooker_settings(app_handle: AppHandle) -> CmdResult<TexthookerSettings> {
+    let state = app_handle.state::<ManagedState>();
+    let lock = state.lock()?;
+    Ok(lock.settings.texthooker.clone())
+}
+
+#[tauri::command]
+pub fn set_texthooker_settings(
+    app_handle: AppHandle,
+    texthooker: TexthookerSettings,
+) -> CmdResult<()> {
+    let cleaned = TexthookerSettings {
+        enabled: texthooker.enabled,
+        path: texthooker.path.trim().to_string(),
+        auto_launch: texthooker.auto_launch,
+        auto_launch_delay_secs: texthooker.auto_launch_delay_secs.min(60),
+        auto_attach_textractor: texthooker.auto_attach_textractor,
+    };
+
+    let state = app_handle.state::<ManagedState>();
+    let mut lock = state.lock()?;
+    lock.update_settings(&app_handle, |s| s.texthooker = cleaned)
+        .context("Failed to save texthooker settings")?;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn launch_texthooker(
+    app_handle: AppHandle,
+    game_id: String,
+    prefix_override: Option<String>,
+) -> CmdResult<TexthookerLaunchResult> {
+    #[cfg(target_os = "linux")]
+    {
+        Ok(
+            crate::services::launchers::texthooker::launch_texthooker(
+                &app_handle,
+                &game_id,
+                prefix_override.as_deref(),
+            )
+            .await?,
+        )
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (app_handle, game_id, prefix_override);
+        Err(anyhow::anyhow!("Texthooker prefix injection is only supported on Linux.").into())
+    }
 }

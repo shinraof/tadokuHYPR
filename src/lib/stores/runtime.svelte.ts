@@ -17,6 +17,8 @@ import type {
   RuntimeTaskProgress,
   RuntimeTaskStarted,
   SystemDependencyStatus,
+  TexthookerLaunchResult,
+  TexthookerSettings,
   WinetrickPreset,
 } from '$lib/types';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
@@ -53,6 +55,13 @@ class RuntimeStore {
   winetrickPresets: WinetrickPreset[] = $state([]);
   envPresets: EnvPreset[] = $state([]);
   gamescopeDefaultParams: string = $state('');
+  texthookerSettings: TexthookerSettings = $state({
+    enabled: false,
+    path: '',
+    auto_launch: false,
+    auto_launch_delay_secs: 3,
+    auto_attach_textractor: true,
+  });
   dependencies: SystemDependencyStatus | null = $state(null);
   runtimePaths: RuntimePaths = $state({
     wine_runners_dir: '',
@@ -160,9 +169,15 @@ class RuntimeStore {
           ]);
         }
       }),
+      listen<{ game_id: string; error: string }>(
+        'texthooker_error',
+        (event) => {
+          toast.error(`Texthooker auto-launch failed: ${event.payload.error}`);
+        },
+      ),
     ]);
 
-    const [, , , codecs, presets, envPresets, gamescopeParams] =
+    const [, , , codecs, presets, envPresets, gamescopeParams, texthooker] =
       await Promise.all([
         this.refreshPaths(),
         this.refreshDependencies(),
@@ -171,11 +186,21 @@ class RuntimeStore {
         runtimeService.getWinetrickPresets().catch(() => [] as WinetrickPreset[]),
         runtimeService.listEnvPresets().catch(() => [] as EnvPreset[]),
         runtimeService.getGamescopeDefaultParams().catch(() => ''),
+        runtimeService.getTexthookerSettings().catch(
+          (): TexthookerSettings => ({
+            enabled: false,
+            path: '',
+            auto_launch: false,
+            auto_launch_delay_secs: 3,
+            auto_attach_textractor: true,
+          }),
+        ),
       ]);
     this.codecCatalog = codecs;
     this.winetrickPresets = presets;
     this.envPresets = envPresets;
     this.gamescopeDefaultParams = gamescopeParams;
+    this.texthookerSettings = texthooker;
     await this.refreshPrefixes();
   }
 
@@ -533,6 +558,57 @@ class RuntimeStore {
       console.error('Failed to save default gamescope parameters:', error);
       toast.error(`Failed to save Gamescope parameters: ${error}`);
       throw error;
+    }
+  }
+
+  async refreshTexthookerSettings(): Promise<void> {
+    if (platform() !== 'linux') return;
+    try {
+      this.texthookerSettings = await runtimeService.getTexthookerSettings();
+    } catch (error) {
+      console.error('Failed to load texthooker settings:', error);
+      toast.error(`Failed to load texthooker settings: ${error}`);
+    }
+  }
+
+  async saveTexthookerSettings(next: TexthookerSettings): Promise<void> {
+    try {
+      const cleaned: TexthookerSettings = {
+        ...next,
+        path: next.path.trim(),
+        auto_launch_delay_secs: Math.max(
+          0,
+          Math.min(60, Math.floor(next.auto_launch_delay_secs || 0)),
+        ),
+      };
+      await runtimeService.setTexthookerSettings(cleaned);
+      this.texthookerSettings = cleaned;
+      toast.success('Texthooker settings saved');
+    } catch (error) {
+      console.error('Failed to save texthooker settings:', error);
+      toast.error(`Failed to save texthooker settings: ${error}`);
+      throw error;
+    }
+  }
+
+  async launchTexthooker(
+    gameId: string,
+    prefixOverride?: string | null,
+  ): Promise<TexthookerLaunchResult | null> {
+    if (platform() !== 'linux') return null;
+    try {
+      const res = await runtimeService.launchTexthooker(gameId, prefixOverride);
+      const attachNote = res.attached_target
+        ? ` (attach: ${res.attached_target})`
+        : '';
+      toast.success(
+        `Texthooker launched in prefix '${res.prefix_name}'${attachNote}`,
+      );
+      return res;
+    } catch (error) {
+      console.error('Failed to launch texthooker:', error);
+      toast.error(`Failed to launch texthooker: ${error}`);
+      return null;
     }
   }
 }

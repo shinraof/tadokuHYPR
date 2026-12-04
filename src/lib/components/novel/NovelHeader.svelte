@@ -8,6 +8,7 @@
   import { revealItemInDir, openUrl } from '@tauri-apps/plugin-opener';
   import type { Novel } from '$lib/types';
   import { gamesStore } from '$lib/stores/games.svelte';
+  import { runtimeStore } from '$lib/stores/runtime.svelte';
   import StatusSelector from '../StatusSelector.svelte';
   import { settingsStore } from '$lib/stores/settings.svelte';
   import NsfwPlaceholder from '../NsfwPlaceholder.svelte';
@@ -51,6 +52,12 @@
   let statusMenuRef: HTMLDivElement;
   let showStatusMenu = $state(false);
   let isLocalGame = $derived.by(() => novel.id.startsWith('l'));
+  const canShowTexthooker = $derived(
+    platform() === 'linux' &&
+      (runtimeStore.texthookerSettings.enabled ||
+        Boolean(novel.launch_config?.texthooker_override)) &&
+      (playing || novel.launch_config?.target?.type === 'prefix'),
+  );
 
   async function toggleStatus(status: string) {
     const currentStatuses = novel.categories || [];
@@ -182,6 +189,17 @@
         ></i>
         {novel.is_pinned ? 'Unpin' : 'Pin'}
       </button>
+
+      {#if canShowTexthooker}
+        <button
+          onclick={() => runtimeStore.launchTexthooker(novel.id)}
+          class="action-button"
+          title="Launch Texthooker in this game's prefix"
+        >
+          <i class="fa-solid fa-language"></i>
+          Texthooker
+        </button>
+      {/if}
 
       <div class="more-actions-container">
         <button

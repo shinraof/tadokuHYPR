@@ -455,6 +455,19 @@
     }
   }
 
+  async function browseTexthookerOverride() {
+    const selected = await open({
+      multiple: false,
+      directory: false,
+      title: 'Select Per-Game Texthooker Executable',
+    });
+    if (typeof selected === 'string' && selected) {
+      mutateDraft((cfg) => {
+        cfg.texthooker_override = selected;
+      });
+    }
+  }
+
   async function autoDetectRegistry() {
     const targetPrefix = assignedPrefixName || testPrefixName;
     if (!targetPrefix) {
@@ -1158,6 +1171,61 @@
           onclick={() => browseScript('exit_script')}
         >
           Browse
+        </button>
+      </div>
+    </div>
+
+    <div class="field-row">
+      <label for="texthooker-override-input">
+        Texthooker Override (runs inside this game's Wine/Proton prefix)
+      </label>
+      <div class="inline-field">
+        <input
+          id="texthooker-override-input"
+          type="text"
+          class="mono-input"
+          placeholder={runtimeStore.texthookerSettings.path ||
+            'Use global texthooker setting'}
+          value={draft.texthooker_override ?? ''}
+          oninput={(e) => {
+            const val = e.currentTarget.value;
+            mutateDraft((cfg) => {
+              cfg.texthooker_override = val.trim() ? val : null;
+            });
+          }}
+        />
+        <button
+          type="button"
+          class="btn secondary"
+          onclick={browseTexthookerOverride}
+        >
+          Browse
+        </button>
+        {#if draft.texthooker_override}
+          <button
+            type="button"
+            class="btn secondary"
+            onclick={() =>
+              mutateDraft((cfg) => {
+                cfg.texthooker_override = null;
+              })}
+          >
+            Clear
+          </button>
+        {/if}
+        <button
+          type="button"
+          class="btn secondary"
+          disabled={!(assignedPrefixName || testPrefixName) ||
+            !(draft.texthooker_override || runtimeStore.texthookerSettings.path)}
+          onclick={() =>
+            runtimeStore.launchTexthooker(
+              novel.id,
+              assignedPrefixName || testPrefixName || null,
+            )}
+        >
+          <i class="fa-solid fa-language"></i>
+          Launch Texthooker
         </button>
       </div>
     </div>

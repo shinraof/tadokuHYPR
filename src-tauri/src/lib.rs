@@ -152,7 +152,10 @@ pub fn run() {
             commands::launch::get_gamescope_default_params,
             commands::launch::set_gamescope_default_params,
             commands::launch::detect_game_registry_keys,
-            commands::launch::migrate_game_between_prefixes
+            commands::launch::migrate_game_between_prefixes,
+            commands::launch::get_texthooker_settings,
+            commands::launch::set_texthooker_settings,
+            commands::launch::launch_texthooker
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");

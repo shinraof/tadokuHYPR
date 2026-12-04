@@ -17,6 +17,8 @@ import type {
   RunnerSource,
   RuntimePaths,
   SystemDependencyStatus,
+  TexthookerLaunchResult,
+  TexthookerSettings,
   WinetrickPreset,
 } from '$lib/types';
 import { invoke } from '@tauri-apps/api/core';
@@ -199,4 +201,24 @@ export async function migrateGameBetweenPrefixes(
   request: PrefixMigrationRequest,
 ): Promise<PrefixMigrationResult> {
   return invoke('migrate_game_between_prefixes', { request });
+}
+
+export async function getTexthookerSettings(): Promise<TexthookerSettings> {
+  return invoke('get_texthooker_settings');
+}
+
+export async function setTexthookerSettings(
+  texthooker: TexthookerSettings,
+): Promise<void> {
+  return invoke('set_texthooker_settings', { texthooker });
+}
+
+export async function launchTexthooker(
+  gameId: string,
+  prefixOverride?: string | null,
+): Promise<TexthookerLaunchResult> {
+  return invoke('launch_texthooker', {
+    gameId,
+    prefixOverride: prefixOverride ?? null,
+  });
 }

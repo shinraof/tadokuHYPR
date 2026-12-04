@@ -9,6 +9,8 @@
   import { getPreferredTitle } from '$lib/util';
   import { goto } from '$app/navigation';
   import { resolve } from '$app/paths';
+  import { platform } from '@tauri-apps/plugin-os';
+  import { runtimeStore } from '$lib/stores/runtime.svelte';
 
   // svelte-ignore non_reactive_update
   let menuRef: HTMLDivElement;
@@ -21,6 +23,13 @@
   const game = $derived(gameId ? gamesStore.getById(gameId) : undefined);
   const isPlaying = $derived(
     Boolean(sessionStore.currentGame && sessionStore.currentGame.id === gameId),
+  );
+  const canShowTexthooker = $derived(
+    platform() === 'linux' &&
+      Boolean(game) &&
+      (runtimeStore.texthookerSettings.enabled ||
+        Boolean(game?.launch_config?.texthooker_override)) &&
+      (isPlaying || game?.launch_config?.target?.type === 'prefix'),
   );
 
   const isSidebar = $derived(sessionStore.contextMenu.isSidebar);
@@ -123,6 +132,19 @@
       >
         <i class="fa-solid fa-play"></i>
         Start Game
+      </button>
+    {/if}
+
+    {#if canShowTexthooker && game}
+      <button
+        class="menu-item"
+        onclick={async () => {
+          await runtimeStore.launchTexthooker(game.id);
+          close();
+        }}
+      >
+        <i class="fa-solid fa-language"></i>
+        Launch Texthooker
       </button>
     {/if}
 

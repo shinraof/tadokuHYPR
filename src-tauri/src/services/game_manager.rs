@@ -347,5 +347,83 @@ impl<'a> GameManager<'a> {
         {
             error!("Error emitting current_game event: {}", e);
         }
+
+        #[cfg(target_os = "linux")]
+        Self::maybe_schedule_texthooker_autolaunch(app_handle, game_id);
+    }
+
+    #[cfg(target_os = "linux")]
+    fn maybe_schedule_texthooker_autolaunch(app_handle: &AppHandle, game_id: &str) {
+        let (texthooker_settings, active_prefix_opt) = {
+            let managed = app_handle.state::<ManagedState>();
+            let Ok(lock) = managed.lock() else {
+                return;
+            };
+            let active_prefix = lock
+                .game
+                .as_ref()
+                .filter(|g| g.id == game_id)
+                .and_then(|g| g.active_prefix_name.clone());
+            (lock.settings.texthooker.clone(), active_prefix)
+        };
+
+        if !texthooker_settings.enabled || !texthooker_settings.auto_launch {
+            return;
+        }
+
+        let Some(prefix_name) = active_prefix_opt.filter(|p| !p.trim().is_empty()) else {
+            return;
+        };
+
+        let Ok(store) = GamesStore::new(app_handle) else {
+            return;
+        };
+        let Some(game) = store.get(game_id) else {
+            return;
+        };
+
+        if launchers::texthooker::resolve_texthooker_path(&game, &texthooker_settings).is_none() {
+            return;
+        }
+
+        let app = app_handle.clone();
+        let gid = game_id.to_string();
+        let delay = texthooker_settings.auto_launch_delay_secs.min(60);
+
+        tauri::async_runtime::spawn(async move {
+            if delay > 0 {
+                tokio::time::sleep(Duration::from_secs(delay as u64)).await;
+            }
+
+            let still_running = {
+                let managed = app.state::<ManagedState>();
+                managed
+                    .lock()
+                    .ok()
+                    .and_then(|lock| lock.game.as_ref().map(|g| g.id == gid))
+                    .unwrap_or(false)
+            };
+
+            if !still_running {
+                return;
+            }
+
+            if let Err(err) = launchers::texthooker::launch_texthooker(&app, &gid, Some(&prefix_name)).await {
+                let msg = format!("{:#}", err);
+                app.state::<LaunchLogManager>().push(
+                    &app,
+                    &gid,
+                    "stderr",
+                    format!("[texthooker] Auto-launch failed: {}", msg),
+                );
+                let _ = app.emit(
+                    "texthooker_error",
+                    json!({
+                        "game_id": gid,
+                        "error": msg,
+                    }),
+                );
+            }
+        });
     }
 }

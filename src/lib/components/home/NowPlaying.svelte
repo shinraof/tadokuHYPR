@@ -2,8 +2,10 @@
   import { sessionStore } from '$lib/stores/session.svelte';
   import { onDestroy, onMount } from 'svelte';
   import { gamesStore } from '$lib/stores/games.svelte';
+  import { runtimeStore } from '$lib/stores/runtime.svelte';
   import { resolve } from '$app/paths';
   import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+  import { platform } from '@tauri-apps/plugin-os';
   import { goto } from '$app/navigation';
 
   let sessionTime = $derived(sessionStore.currentPlaytime);
@@ -46,6 +48,14 @@
     return gamesStore.list[currentId] ?? null;
   });
 
+  const canLaunchTexthooker = $derived(
+    platform() === 'linux' &&
+      Boolean(currentGameData) &&
+      (runtimeStore.texthookerSettings.enabled ||
+        Boolean(currentGameData?.launch_config?.texthooker_override)) &&
+      currentGameData?.launch_config?.target?.type === 'prefix',
+  );
+
   const formatDuration = (seconds: number): string => {
     const safe = Math.max(0, Math.floor(seconds));
     const h = Math.floor(safe / 3600);
@@ -65,22 +75,44 @@
 </script>
 
 {#if currentGameData}
-  <button
-    class="now-playing"
-    onclick={openCurrentGame}
-    aria-label="open-currently-playing-game"
-    title="Open currently playing game"
-  >
-    <div class="status-indicator">
-      <span class="status-dot" class:paused={isPaused}></span>
-    </div>
-    <span class="title">{currentGameData.title}</span>
-    <span class="divider"></span>
-    <span class="counter">{formatDuration(sessionTime)}</span>
-  </button>
+  <div class="now-playing-group">
+    <button
+      class="now-playing"
+      onclick={openCurrentGame}
+      aria-label="open-currently-playing-game"
+      title="Open currently playing game"
+    >
+      <div class="status-indicator">
+        <span class="status-dot" class:paused={isPaused}></span>
+      </div>
+      <span class="title">{currentGameData.title}</span>
+      <span class="divider"></span>
+      <span class="counter">{formatDuration(sessionTime)}</span>
+    </button>
+
+    {#if canLaunchTexthooker && sessionStore.currentGame}
+      <button
+        type="button"
+        class="texthooker-quick-btn"
+        title="Launch Texthooker in active prefix"
+        aria-label="Launch Texthooker"
+        onclick={() =>
+          sessionStore.currentGame &&
+          runtimeStore.launchTexthooker(sessionStore.currentGame.id)}
+      >
+        <i class="fa-solid fa-language"></i>
+      </button>
+    {/if}
+  </div>
 {/if}
 
 <style>
+  .now-playing-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+  }
+
   .now-playing {
     display: flex;
     align-items: center;
@@ -97,11 +129,26 @@
     max-width: 300px;
   }
 
-  .now-playing:hover {
+  .now-playing:hover,
+  .texthooker-quick-btn:hover {
     background-color: color-mix(in srgb, var(--accent) 15%, transparent);
     border-color: color-mix(in srgb, var(--accent) 50%, transparent);
     transform: translateY(-1px);
     box-shadow: 0 4px 8px rgba(0, 0, 0, 0.2);
+  }
+
+  .texthooker-quick-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background-color: color-mix(in srgb, var(--accent) 10%, transparent);
+    border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
+    border-radius: var(--big-radius, 8px);
+    padding: 0.45rem 0.65rem;
+    color: var(--main-text);
+    cursor: pointer;
+    transition: all 0.2s ease;
+    box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
   }
 
   .status-indicator {

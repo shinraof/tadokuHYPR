@@ -1,3 +1,4 @@
+pub mod texthooker;
 pub mod wine;
 
 use crate::prelude::Result;

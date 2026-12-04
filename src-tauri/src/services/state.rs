@@ -15,7 +15,6 @@ pub struct GameState {
     pub launcher_pid: Option<u32>,
     pub process_file_path: String,
     pub active_prefix_path: Option<String>,
-    #[allow(dead_code)]
     pub active_prefix_name: Option<String>,
     pub exit_script: Option<String>,
     pub exit_script_cwd: Option<String>,

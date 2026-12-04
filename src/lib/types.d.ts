@@ -388,3 +388,18 @@ export interface PrefixMigrationResult {
   dirs_mapped: string[];
   warnings: string[];
 }
+
+export interface TexthookerSettings {
+  enabled: boolean;
+  path: string;
+  auto_launch: boolean;
+  auto_launch_delay_secs: number;
+  auto_attach_textractor: boolean;
+}
+
+export interface TexthookerLaunchResult {
+  pid: number;
+  prefix_name: string;
+  command_line: string;
+  attached_target: string | null;
+}

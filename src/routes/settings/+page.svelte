@@ -115,9 +115,24 @@
       await Promise.all([
         runtimeStore.refreshPaths(),
         runtimeStore.refreshDependencies(),
+        runtimeStore.refreshTexthookerSettings(),
       ]);
     }
   });
+
+  async function browseTexthookerExe(): Promise<void> {
+    const selected = await open({
+      multiple: false,
+      directory: false,
+      title: 'Select Texthooker Executable',
+    });
+    if (typeof selected === 'string' && selected) {
+      await runtimeStore.saveTexthookerSettings({
+        ...runtimeStore.texthookerSettings,
+        path: selected,
+      });
+    }
+  }
 
   async function browseRuntimeDir(
     field: keyof RuntimePaths,
@@ -751,6 +766,118 @@
               {/each}
             </div>
           {/if}
+        </div>
+      </div>
+
+      <div class="settings-section">
+        <div class="section-header">
+          <h2>Texthooker Integration</h2>
+          <p class="section-description">
+            Inject Textractor, LunaTranslator, or a native texthooker into the
+            exact same Wine/Proton prefix &amp; wineserver as your VN
+          </p>
+        </div>
+
+        <div class="switch-container">
+          <button
+            class="switch"
+            class:active={runtimeStore.texthookerSettings.enabled}
+            aria-label="Enable Texthooker Integration"
+            onclick={() =>
+              runtimeStore.saveTexthookerSettings({
+                ...runtimeStore.texthookerSettings,
+                enabled: !runtimeStore.texthookerSettings.enabled,
+              })}
+          >
+            <span class="switch-thumb"></span>
+          </button>
+          <span class="switch-label">Enable Texthooker quick launch triggers</span>
+        </div>
+
+        <div class="runtime-path-item">
+          <label for="texthooker-exe-path">Default Texthooker Executable</label>
+          <div class="runtime-path-controls">
+            <input
+              id="texthooker-exe-path"
+              type="text"
+              value={runtimeStore.texthookerSettings.path}
+              placeholder="/path/to/Textractor.exe (or .bat / .lnk / native binary)"
+              onchange={(e) =>
+                runtimeStore.saveTexthookerSettings({
+                  ...runtimeStore.texthookerSettings,
+                  path: e.currentTarget.value,
+                })}
+            />
+            <button class="path-btn" onclick={browseTexthookerExe}>
+              Browse
+            </button>
+            {#if runtimeStore.texthookerSettings.path}
+              <button
+                class="path-btn secondary"
+                onclick={() =>
+                  runtimeStore.saveTexthookerSettings({
+                    ...runtimeStore.texthookerSettings,
+                    path: '',
+                  })}
+              >
+                Clear
+              </button>
+            {/if}
+          </div>
+        </div>
+
+        <div class="switch-container">
+          <button
+            class="switch"
+            class:active={runtimeStore.texthookerSettings.auto_launch}
+            aria-label="Auto-launch Texthooker with Prefix Games"
+            onclick={() =>
+              runtimeStore.saveTexthookerSettings({
+                ...runtimeStore.texthookerSettings,
+                auto_launch: !runtimeStore.texthookerSettings.auto_launch,
+              })}
+          >
+            <span class="switch-thumb"></span>
+          </button>
+          <span class="switch-label">Auto-launch with Prefix games</span>
+        </div>
+
+        <div class="runtime-path-item">
+          <label for="texthooker-delay-secs">Auto-Launch Delay (seconds)</label>
+          <div class="runtime-path-controls">
+            <input
+              id="texthooker-delay-secs"
+              class="delay-input"
+              type="number"
+              min="0"
+              max="60"
+              value={runtimeStore.texthookerSettings.auto_launch_delay_secs}
+              onchange={(e) =>
+                runtimeStore.saveTexthookerSettings({
+                  ...runtimeStore.texthookerSettings,
+                  auto_launch_delay_secs: Number(e.currentTarget.value) || 0,
+                })}
+            />
+          </div>
+        </div>
+
+        <div class="switch-container">
+          <button
+            class="switch"
+            class:active={runtimeStore.texthookerSettings.auto_attach_textractor}
+            aria-label="Auto-attach Textractor process"
+            onclick={() =>
+              runtimeStore.saveTexthookerSettings({
+                ...runtimeStore.texthookerSettings,
+                auto_attach_textractor:
+                  !runtimeStore.texthookerSettings.auto_attach_textractor,
+              })}
+          >
+            <span class="switch-thumb"></span>
+          </button>
+          <span class="switch-label">
+            Auto-attach Textractor (<code>-p&lt;PID|exe&gt;</code> via winedbg lookup)
+          </span>
         </div>
       </div>
     {/if}
@@ -1544,5 +1671,9 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+
+  .runtime-path-controls input.delay-input {
+    flex: 0 0 110px;
   }
 </style>
