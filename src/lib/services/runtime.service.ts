@@ -1,10 +1,16 @@
 import type {
+  CodecInfo,
+  CreatePrefixRequest,
+  EditPrefixRequest,
   InstalledRunner,
+  PrefixUtility,
+  PrefixView,
   ResolvedRuntimePaths,
   RunnerRelease,
   RunnerSource,
   RuntimePaths,
   SystemDependencyStatus,
+  WinetrickPreset,
 } from '$lib/types';
 import { invoke } from '@tauri-apps/api/core';
 
@@ -62,4 +68,52 @@ export async function deleteRunner(runnerPath: string): Promise<void> {
 
 export async function cancelRuntimeTask(taskId: string): Promise<boolean> {
   return invoke('cancel_runtime_task', { taskId });
+}
+
+export async function getCodecCatalog(): Promise<CodecInfo[]> {
+  return invoke('get_codec_catalog');
+}
+
+export async function getWinetrickPresets(): Promise<WinetrickPreset[]> {
+  return invoke('get_winetrick_presets');
+}
+
+export async function listPrefixes(): Promise<PrefixView[]> {
+  return invoke('list_prefixes');
+}
+
+export async function createPrefix(
+  request: CreatePrefixRequest,
+  taskId: string,
+): Promise<PrefixView> {
+  return invoke('create_prefix', { request, taskId });
+}
+
+export async function editPrefix(
+  request: EditPrefixRequest,
+  taskId: string,
+): Promise<PrefixView> {
+  return invoke('edit_prefix', { request, taskId });
+}
+
+export async function renamePrefix(
+  oldName: string,
+  newName: string,
+): Promise<PrefixView> {
+  return invoke('rename_prefix', { oldName, newName });
+}
+
+export async function deletePrefix(name: string): Promise<void> {
+  return invoke('delete_prefix', { name });
+}
+
+export async function runPrefixUtility(
+  prefixName: string,
+  utility: PrefixUtility,
+): Promise<void> {
+  return invoke('run_prefix_utility', { prefixName, utility });
+}
+
+export async function openPrefixTerminal(prefixName: string): Promise<void> {
+  return invoke('open_prefix_terminal', { prefixName });
 }

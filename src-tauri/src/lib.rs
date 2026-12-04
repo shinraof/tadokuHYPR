@@ -130,7 +130,16 @@ pub fn run() {
             commands::runtime::fetch_runner_releases,
             commands::runtime::download_runner,
             commands::runtime::delete_runner,
-            commands::runtime::cancel_runtime_task
+            commands::runtime::cancel_runtime_task,
+            commands::runtime::get_codec_catalog,
+            commands::runtime::get_winetrick_presets,
+            commands::runtime::list_prefixes,
+            commands::runtime::create_prefix,
+            commands::runtime::edit_prefix,
+            commands::runtime::rename_prefix,
+            commands::runtime::delete_prefix,
+            commands::runtime::run_prefix_utility,
+            commands::runtime::open_prefix_terminal
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");

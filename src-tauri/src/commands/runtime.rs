@@ -1,8 +1,13 @@
 use crate::commands::cmd_result::CmdResult;
+use crate::services::runtime::codecs::{self, CodecInfo};
+use crate::services::runtime::prefixes::{
+    self, CreatePrefixRequest, EditPrefixRequest, PrefixUtility, PrefixView,
+};
 use crate::services::runtime::runners::{
     self, InstalledRunner, RunnerRelease, RunnerSource,
 };
 use crate::services::runtime::tasks::TaskManager;
+use crate::services::runtime::winetricks::{self, WinetrickPreset};
 use crate::services::runtime::{self, ResolvedRuntimePaths, SystemDependencyStatus};
 use crate::services::state::ManagedState;
 use crate::services::stores::settings::RuntimePaths;
@@ -129,4 +134,100 @@ pub fn delete_runner(app_handle: AppHandle, runner_path: String) -> CmdResult<()
 pub fn cancel_runtime_task(app_handle: AppHandle, task_id: String) -> CmdResult<bool> {
     let task_manager = app_handle.state::<TaskManager>();
     Ok(task_manager.cancel(&task_id))
+}
+
+#[tauri::command]
+pub fn get_codec_catalog() -> CmdResult<Vec<CodecInfo>> {
+    Ok(codecs::codec_catalog())
+}
+
+#[tauri::command]
+pub fn get_winetrick_presets() -> CmdResult<Vec<WinetrickPreset>> {
+    Ok(winetricks::winetrick_presets())
+}
+
+#[tauri::command]
+pub fn list_prefixes(app_handle: AppHandle) -> CmdResult<Vec<PrefixView>> {
+    Ok(prefixes::list_prefixes(&app_handle)?)
+}
+
+#[tauri::command]
+pub async fn create_prefix(
+    app_handle: AppHandle,
+    request: CreatePrefixRequest,
+    task_id: String,
+) -> CmdResult<PrefixView> {
+    let configured = {
+        let state = app_handle.state::<ManagedState>();
+        let lock = state.lock()?;
+        lock.settings.runtime_paths.clone()
+    };
+    let resolved = runtime::resolve_runtime_paths(&app_handle, &configured)?;
+
+    let task_manager = app_handle.state::<TaskManager>();
+    let cancel = task_manager.register(&task_id);
+
+    let result = prefixes::create_prefix(&app_handle, &resolved, request, &task_id, cancel).await;
+
+    task_manager.finish(&task_id);
+    Ok(result?)
+}
+
+#[tauri::command]
+pub async fn edit_prefix(
+    app_handle: AppHandle,
+    request: EditPrefixRequest,
+    task_id: String,
+) -> CmdResult<PrefixView> {
+    let configured = {
+        let state = app_handle.state::<ManagedState>();
+        let lock = state.lock()?;
+        lock.settings.runtime_paths.clone()
+    };
+    let resolved = runtime::resolve_runtime_paths(&app_handle, &configured)?;
+
+    let task_manager = app_handle.state::<TaskManager>();
+    let cancel = task_manager.register(&task_id);
+
+    let result = prefixes::edit_prefix(&app_handle, &resolved, request, &task_id, cancel).await;
+
+    task_manager.finish(&task_id);
+    Ok(result?)
+}
+
+#[tauri::command]
+pub fn rename_prefix(
+    app_handle: AppHandle,
+    old_name: String,
+    new_name: String,
+) -> CmdResult<PrefixView> {
+    Ok(prefixes::rename_prefix(&app_handle, &old_name, &new_name)?)
+}
+
+#[tauri::command]
+pub fn delete_prefix(app_handle: AppHandle, name: String) -> CmdResult<()> {
+    let configured = {
+        let state = app_handle.state::<ManagedState>();
+        let lock = state.lock()?;
+        lock.settings.runtime_paths.clone()
+    };
+    let resolved = runtime::resolve_runtime_paths(&app_handle, &configured)?;
+    prefixes::delete_prefix(&app_handle, &resolved, &name)?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn run_prefix_utility(
+    app_handle: AppHandle,
+    prefix_name: String,
+    utility: PrefixUtility,
+) -> CmdResult<()> {
+    prefixes::run_prefix_utility(&app_handle, &prefix_name, utility)?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn open_prefix_terminal(app_handle: AppHandle, prefix_name: String) -> CmdResult<()> {
+    prefixes::open_prefix_terminal(&app_handle, &prefix_name)?;
+    Ok(())
 }

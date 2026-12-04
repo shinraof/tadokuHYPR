@@ -272,3 +272,65 @@ export interface GameSavedataConfig {
   gdrive_enabled: boolean;
   gdrive_folder_name: string | null;
 }
+
+export type PrefixArch = 'win64' | 'win32';
+
+export interface PrefixView {
+  name: string;
+  path: string;
+  runner_path: string;
+  runner_type: RunnerKind;
+  arch: PrefixArch;
+  codecs: string[];
+  winetricks: string[];
+  fonts_linked: boolean;
+  dpi_scaled: boolean;
+  wayland_driver: boolean;
+  dxvk_installed: boolean;
+  updated_at: string;
+  exists_on_disk: boolean;
+  runner_name: string;
+  runner_valid: boolean;
+  used_by_games: string[];
+}
+
+export interface CodecInfo {
+  id: string;
+  name: string;
+  description: string;
+}
+
+export interface WinetrickPreset {
+  id: string;
+  name: string;
+  description: string;
+}
+
+export interface CreatePrefixRequest {
+  name: string;
+  runner_path: string;
+  arch: PrefixArch;
+  codecs: string[];
+  winetricks: string[];
+  link_fonts: boolean;
+  dpi_scaled: boolean;
+  wayland_driver: boolean;
+  install_dxvk: boolean;
+}
+
+export interface EditPrefixRequest {
+  name: string;
+  runner_path: string | null;
+  add_codecs: string[];
+  add_winetricks: string[];
+  link_fonts: boolean | null;
+  dpi_scaled: boolean | null;
+  wayland_driver: boolean | null;
+  install_dxvk: boolean | null;
+}
+
+export type PrefixUtility =
+  | { type: 'winecfg' }
+  | { type: 'regedit' }
+  | { type: 'taskmgr' }
+  | { type: 'custom_exe'; value: string };

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { platform } from '@tauri-apps/plugin-os';
   import { fade } from 'svelte/transition';
+  import PrefixesTab from '$lib/components/runtime/PrefixesTab.svelte';
   import RunnersTab from '$lib/components/runtime/RunnersTab.svelte';
   import { runtimeStore } from '$lib/stores/runtime.svelte';
 
@@ -66,14 +67,7 @@
     {#if selectedTab === 'runners' && isLinux}
       <RunnersTab />
     {:else if selectedTab === 'prefixes' && isLinux}
-      <div class="placeholder-card">
-        <i class="fa-solid fa-layer-group"></i>
-        <h2>Prefix Manager</h2>
-        <p>
-          Create and manage Wine/Proton prefixes with video codecs and
-          winetricks (coming in Phase 2).
-        </p>
-      </div>
+      <PrefixesTab />
     {:else if selectedTab === 'emulators'}
       <div class="placeholder-card">
         <i class="fa-solid fa-gamepad"></i>

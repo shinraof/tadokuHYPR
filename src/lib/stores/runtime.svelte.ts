@@ -1,6 +1,12 @@
+import { gamesStore } from '$lib/stores/games.svelte';
 import * as runtimeService from '$lib/services/runtime.service';
 import type {
+  CodecInfo,
+  CreatePrefixRequest,
+  EditPrefixRequest,
   InstalledRunner,
+  PrefixUtility,
+  PrefixView,
   ResolvedRuntimePaths,
   RunnerRelease,
   RunnerSource,
@@ -10,6 +16,7 @@ import type {
   RuntimeTaskProgress,
   RuntimeTaskStarted,
   SystemDependencyStatus,
+  WinetrickPreset,
 } from '$lib/types';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { platform } from '@tauri-apps/plugin-os';
@@ -39,6 +46,10 @@ interface ReleaseCacheEntry {
 class RuntimeStore {
   installedRunners: InstalledRunner[] = $state([]);
   loadingInstalled: boolean = $state(false);
+  prefixes: PrefixView[] = $state([]);
+  loadingPrefixes: boolean = $state(false);
+  codecCatalog: CodecInfo[] = $state([]);
+  winetrickPresets: WinetrickPreset[] = $state([]);
   dependencies: SystemDependencyStatus | null = $state(null);
   runtimePaths: RuntimePaths = $state({
     wine_runners_dir: '',
@@ -140,16 +151,24 @@ class RuntimeStore {
           percent: p.success ? 100 : this.activeTask.percent,
         };
         if (p.success) {
-          void this.refreshInstalled();
+          void Promise.all([
+            this.refreshInstalled(),
+            this.refreshPrefixes(),
+          ]);
         }
       }),
     ]);
 
-    await Promise.all([
+    const [, , , codecs, presets] = await Promise.all([
       this.refreshPaths(),
       this.refreshDependencies(),
       this.refreshInstalled(),
+      runtimeService.getCodecCatalog().catch(() => [] as CodecInfo[]),
+      runtimeService.getWinetrickPresets().catch(() => [] as WinetrickPreset[]),
     ]);
+    this.codecCatalog = codecs;
+    this.winetrickPresets = presets;
+    await this.refreshPrefixes();
   }
 
   destroy(): void {
@@ -314,6 +333,153 @@ class RuntimeStore {
     } catch (error) {
       console.error('Failed to cancel task:', error);
       toast.error(`Failed to cancel task: ${error}`);
+    }
+  }
+
+  async refreshPrefixes(): Promise<void> {
+    if (platform() !== 'linux') return;
+    this.loadingPrefixes = true;
+    try {
+      this.prefixes = await runtimeService.listPrefixes();
+    } catch (error) {
+      console.error('Failed to list prefixes:', error);
+      toast.error(`Failed to list prefixes: ${error}`);
+    } finally {
+      this.loadingPrefixes = false;
+    }
+  }
+
+  async createPrefix(request: CreatePrefixRequest): Promise<PrefixView | null> {
+    if (this.activeTask?.running) {
+      toast.info('A runtime task is already in progress.');
+      this.consoleOpen = true;
+      return null;
+    }
+
+    const taskId = crypto.randomUUID();
+    this.activeTask = {
+      taskId,
+      title: `Creating prefix: ${request.name}`,
+      steps: ['Initializing prefix (wineboot)'],
+      stepIndex: 0,
+      stepLabel: 'Preparing...',
+      percent: 0,
+      detail: '',
+      running: true,
+      success: null,
+      error: null,
+      logs: [],
+    };
+    this.consoleOpen = true;
+
+    try {
+      const created = await runtimeService.createPrefix(request, taskId);
+      await Promise.all([this.refreshPrefixes(), this.refreshInstalled()]);
+      toast.success(`Prefix '${created.name}' ready`);
+      return created;
+    } catch (error) {
+      console.error('Failed to create prefix:', error);
+      const msg = String(error);
+      if (msg.toLowerCase().includes('cancel')) {
+        toast.info('Prefix creation cancelled');
+      } else {
+        toast.error(`Prefix creation failed: ${msg}`);
+      }
+      await Promise.all([this.refreshPrefixes(), this.refreshInstalled()]);
+      return null;
+    }
+  }
+
+  async editPrefix(request: EditPrefixRequest): Promise<PrefixView | null> {
+    if (this.activeTask?.running) {
+      toast.info('A runtime task is already in progress.');
+      this.consoleOpen = true;
+      return null;
+    }
+
+    const taskId = crypto.randomUUID();
+    this.activeTask = {
+      taskId,
+      title: `Updating prefix: ${request.name}`,
+      steps: ['Preparing prefix updates'],
+      stepIndex: 0,
+      stepLabel: 'Preparing...',
+      percent: 0,
+      detail: '',
+      running: true,
+      success: null,
+      error: null,
+      logs: [],
+    };
+    this.consoleOpen = true;
+
+    try {
+      const updated = await runtimeService.editPrefix(request, taskId);
+      await Promise.all([this.refreshPrefixes(), this.refreshInstalled()]);
+      toast.success(`Updated prefix '${updated.name}'`);
+      return updated;
+    } catch (error) {
+      console.error('Failed to edit prefix:', error);
+      const msg = String(error);
+      if (msg.toLowerCase().includes('cancel')) {
+        toast.info('Prefix update cancelled');
+      } else {
+        toast.error(`Prefix update failed: ${msg}`);
+      }
+      await Promise.all([this.refreshPrefixes(), this.refreshInstalled()]);
+      return null;
+    }
+  }
+
+  async renamePrefix(
+    oldName: string,
+    newName: string,
+  ): Promise<PrefixView | null> {
+    try {
+      const updated = await runtimeService.renamePrefix(oldName, newName);
+      await Promise.all([
+        this.refreshPrefixes(),
+        this.refreshInstalled(),
+        gamesStore.refresh(),
+      ]);
+      toast.success(`Renamed prefix '${oldName}' to '${newName}'`);
+      return updated;
+    } catch (error) {
+      console.error('Failed to rename prefix:', error);
+      toast.error(`Failed to rename prefix: ${error}`);
+      return null;
+    }
+  }
+
+  async deletePrefix(name: string): Promise<void> {
+    try {
+      await runtimeService.deletePrefix(name);
+      await Promise.all([this.refreshPrefixes(), this.refreshInstalled()]);
+      toast.success(`Deleted prefix '${name}'`);
+    } catch (error) {
+      console.error('Failed to delete prefix:', error);
+      toast.error(`Failed to delete prefix: ${error}`);
+    }
+  }
+
+  async runPrefixUtility(
+    prefixName: string,
+    utility: PrefixUtility,
+  ): Promise<void> {
+    try {
+      await runtimeService.runPrefixUtility(prefixName, utility);
+    } catch (error) {
+      console.error('Failed to run prefix utility:', error);
+      toast.error(`Failed to launch utility: ${error}`);
+    }
+  }
+
+  async openPrefixTerminal(prefixName: string): Promise<void> {
+    try {
+      await runtimeService.openPrefixTerminal(prefixName);
+    } catch (error) {
+      console.error('Failed to open prefix terminal:', error);
+      toast.error(`Failed to open terminal: ${error}`);
     }
   }
 }

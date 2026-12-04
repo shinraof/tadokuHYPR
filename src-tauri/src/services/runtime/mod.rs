@@ -1,5 +1,8 @@
+pub mod codecs;
+pub mod prefixes;
 pub mod runners;
 pub mod tasks;
+pub mod winetricks;
 
 use crate::prelude::Result;
 use crate::services::stores::settings::RuntimePaths;
@@ -101,7 +104,7 @@ pub struct SystemDependencyStatus {
 }
 
 #[cfg(target_os = "linux")]
-fn find_in_path(binary: &str) -> Option<String> {
+pub fn find_in_path(binary: &str) -> Option<String> {
     use std::os::unix::fs::PermissionsExt;
 
     let path_var = std::env::var_os("PATH")?;
@@ -114,6 +117,18 @@ fn find_in_path(binary: &str) -> Option<String> {
         }
     }
     None
+}
+
+pub fn command_available_on_path(binary: &str) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        find_in_path(binary).is_some()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = binary;
+        false
+    }
 }
 
 #[cfg(target_os = "linux")]

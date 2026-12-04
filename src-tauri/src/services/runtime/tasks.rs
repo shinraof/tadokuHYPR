@@ -135,3 +135,111 @@ impl<'a> TaskEmitter<'a> {
         }
     }
 }
+
+pub async fn run_cancellable_command(
+    program: &std::path::Path,
+    args: &[&str],
+    env: &HashMap<String, String>,
+    cancel: &CancellationToken,
+    emitter: &TaskEmitter<'_>,
+) -> crate::prelude::Result<String> {
+    use anyhow::Context;
+    use std::process::Stdio;
+    use tokio::io::{AsyncBufReadExt, BufReader};
+    use tokio::process::Command;
+
+    if cancel.is_cancelled() {
+        anyhow::bail!("Cancelled by user");
+    }
+
+    let mut cmd = Command::new(program);
+    cmd.args(args)
+        .envs(env)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+
+    let mut child = cmd
+        .spawn()
+        .with_context(|| format!("Failed to spawn '{}'", program.display()))?;
+
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+
+    if let Some(out) = stdout {
+        let tx_out = tx.clone();
+        tokio::spawn(async move {
+            let mut lines = BufReader::new(out).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                let _ = tx_out.send(line);
+            }
+        });
+    }
+    if let Some(err) = stderr {
+        let tx_err = tx.clone();
+        tokio::spawn(async move {
+            let mut lines = BufReader::new(err).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                let _ = tx_err.send(line);
+            }
+        });
+    }
+    drop(tx);
+
+    let mut collected_output = String::new();
+    let status_res: crate::prelude::Result<std::process::ExitStatus> = {
+        let mut wait_fut = Box::pin(child.wait());
+        let mut channel_open = true;
+
+        loop {
+            tokio::select! {
+                _ = cancel.cancelled() => {
+                    break Err(anyhow::anyhow!("Cancelled by user"));
+                }
+                maybe_line = rx.recv(), if channel_open => {
+                    match maybe_line {
+                        Some(line) => {
+                            let trimmed = line.trim();
+                            if !trimmed.is_empty() {
+                                emitter.log("info", trimmed);
+                                collected_output.push_str(trimmed);
+                                collected_output.push('\n');
+                            }
+                        }
+                        None => channel_open = false,
+                    }
+                }
+                res = &mut wait_fut => {
+                    while let Ok(line) = rx.try_recv() {
+                        let trimmed = line.trim();
+                        if !trimmed.is_empty() {
+                            emitter.log("info", trimmed);
+                            collected_output.push_str(trimmed);
+                            collected_output.push('\n');
+                        }
+                    }
+                    break res.with_context(|| format!("Failed waiting for '{}'", program.display()));
+                }
+            }
+        }
+    };
+
+    let status = match status_res {
+        Ok(s) => s,
+        Err(e) => {
+            let _ = child.kill().await;
+            return Err(e);
+        }
+    };
+
+    if !status.success() {
+        anyhow::bail!(
+            "Command '{}' {:?} exited with status {}",
+            program.display(),
+            args,
+            status
+        );
+    }
+
+    Ok(collected_output)
+}
