@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.12.1 (2026-12-04)
+
+## What's Changed
+* fix(ci): extract appimagetool as runner user in Wayland patch step by @shinraof in https://github.com/shinraof/tadokuHYPR/pull/6
+
+
+**Full Changelog**: https://github.com/shinraof/tadokuHYPR/compare/app-v1.12.0...app-v1.12.1
+
 ## 1.12.0 (2026-11-24)
 
 ## What's Changed
