@@ -334,3 +334,57 @@ export type PrefixUtility =
   | { type: 'regedit' }
   | { type: 'taskmgr' }
   | { type: 'custom_exe'; value: string };
+
+export type EnvPresetScope = 'both' | 'wine' | 'proton';
+
+export interface EnvPreset {
+  key: string;
+  value: string;
+  description: string;
+  scope: EnvPresetScope;
+  builtin: boolean;
+}
+
+export interface LaunchLogEntry {
+  timestamp: string;
+  stream: string;
+  line: string;
+}
+
+export interface GameLaunchLogEvent extends LaunchLogEntry {
+  game_id: string;
+}
+
+export interface LaunchCommandPreview {
+  command_line: string;
+  argv: string[];
+  working_dir: string;
+  effective_env: [string, string][];
+  warnings: string[];
+}
+
+export interface DetectedRegistryKey {
+  key_path: string;
+  hive: string;
+  score: number;
+  reason: string;
+}
+
+export interface PrefixMigrationRequest {
+  game_id: string;
+  source_prefix: string;
+  target_prefix: string;
+  copy_registry: boolean;
+  registry_key: string | null;
+  copy_savedata: boolean;
+  extra_savedata_paths: string[];
+  update_game_target: boolean;
+}
+
+export interface PrefixMigrationResult {
+  registry_copied: boolean;
+  registry_key_used: string | null;
+  files_copied: number;
+  dirs_mapped: string[];
+  warnings: string[];
+}

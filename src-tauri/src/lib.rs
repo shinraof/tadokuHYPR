@@ -53,6 +53,7 @@ pub fn run() {
         .plugin(prevent_default())
         .manage(ShutdownToken(CancellationToken::new()))
         .manage(services::runtime::tasks::TaskManager::new())
+        .manage(services::launchers::LaunchLogManager::new())
         .setup(|app| {
             info!("Starting Tadoku application");
             if let Err(e) = setup_app(app.handle()) {
@@ -139,7 +140,19 @@ pub fn run() {
             commands::runtime::rename_prefix,
             commands::runtime::delete_prefix,
             commands::runtime::run_prefix_utility,
-            commands::runtime::open_prefix_terminal
+            commands::runtime::open_prefix_terminal,
+            commands::launch::update_game_launch_config,
+            commands::launch::test_game_in_prefix,
+            commands::launch::preview_launch_command,
+            commands::launch::get_game_launch_logs,
+            commands::launch::clear_game_launch_logs,
+            commands::launch::list_env_presets,
+            commands::launch::save_custom_env_preset,
+            commands::launch::delete_custom_env_preset,
+            commands::launch::get_gamescope_default_params,
+            commands::launch::set_gamescope_default_params,
+            commands::launch::detect_game_registry_keys,
+            commands::launch::migrate_game_between_prefixes
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");

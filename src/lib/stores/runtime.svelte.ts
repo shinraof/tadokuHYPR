@@ -4,6 +4,7 @@ import type {
   CodecInfo,
   CreatePrefixRequest,
   EditPrefixRequest,
+  EnvPreset,
   InstalledRunner,
   PrefixUtility,
   PrefixView,
@@ -50,6 +51,8 @@ class RuntimeStore {
   loadingPrefixes: boolean = $state(false);
   codecCatalog: CodecInfo[] = $state([]);
   winetrickPresets: WinetrickPreset[] = $state([]);
+  envPresets: EnvPreset[] = $state([]);
+  gamescopeDefaultParams: string = $state('');
   dependencies: SystemDependencyStatus | null = $state(null);
   runtimePaths: RuntimePaths = $state({
     wine_runners_dir: '',
@@ -159,15 +162,20 @@ class RuntimeStore {
       }),
     ]);
 
-    const [, , , codecs, presets] = await Promise.all([
-      this.refreshPaths(),
-      this.refreshDependencies(),
-      this.refreshInstalled(),
-      runtimeService.getCodecCatalog().catch(() => [] as CodecInfo[]),
-      runtimeService.getWinetrickPresets().catch(() => [] as WinetrickPreset[]),
-    ]);
+    const [, , , codecs, presets, envPresets, gamescopeParams] =
+      await Promise.all([
+        this.refreshPaths(),
+        this.refreshDependencies(),
+        this.refreshInstalled(),
+        runtimeService.getCodecCatalog().catch(() => [] as CodecInfo[]),
+        runtimeService.getWinetrickPresets().catch(() => [] as WinetrickPreset[]),
+        runtimeService.listEnvPresets().catch(() => [] as EnvPreset[]),
+        runtimeService.getGamescopeDefaultParams().catch(() => ''),
+      ]);
     this.codecCatalog = codecs;
     this.winetrickPresets = presets;
+    this.envPresets = envPresets;
+    this.gamescopeDefaultParams = gamescopeParams;
     await this.refreshPrefixes();
   }
 
@@ -480,6 +488,51 @@ class RuntimeStore {
     } catch (error) {
       console.error('Failed to open prefix terminal:', error);
       toast.error(`Failed to open terminal: ${error}`);
+    }
+  }
+
+  async refreshEnvPresets(): Promise<void> {
+    if (platform() !== 'linux') return;
+    try {
+      this.envPresets = await runtimeService.listEnvPresets();
+    } catch (error) {
+      console.error('Failed to load environment presets:', error);
+      toast.error(`Failed to load environment presets: ${error}`);
+    }
+  }
+
+  async saveCustomEnvPreset(preset: EnvPreset): Promise<void> {
+    try {
+      this.envPresets = await runtimeService.saveCustomEnvPreset(preset);
+      toast.success(`Saved preset ${preset.key}`);
+    } catch (error) {
+      console.error('Failed to save custom preset:', error);
+      toast.error(`Failed to save preset: ${error}`);
+      throw error;
+    }
+  }
+
+  async deleteCustomEnvPreset(key: string): Promise<void> {
+    try {
+      this.envPresets = await runtimeService.deleteCustomEnvPreset(key);
+      toast.success(`Removed custom preset ${key}`);
+    } catch (error) {
+      console.error('Failed to delete custom preset:', error);
+      toast.error(`Failed to delete preset: ${error}`);
+      throw error;
+    }
+  }
+
+  async setGamescopeDefaultParams(params: string): Promise<void> {
+    try {
+      const cleaned = params.trim();
+      await runtimeService.setGamescopeDefaultParams(cleaned);
+      this.gamescopeDefaultParams = cleaned;
+      toast.success('Default Gamescope parameters saved');
+    } catch (error) {
+      console.error('Failed to save default gamescope parameters:', error);
+      toast.error(`Failed to save Gamescope parameters: ${error}`);
+      throw error;
     }
   }
 }

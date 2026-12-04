@@ -1,5 +1,6 @@
 pub mod codecs;
 pub mod prefixes;
+pub mod regedit;
 pub mod runners;
 pub mod tasks;
 pub mod winetricks;

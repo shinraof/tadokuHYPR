@@ -686,6 +686,30 @@
               {/if}
             </div>
           </div>
+
+          <div class="runtime-path-item">
+            <label for="gamescope-default-params">
+              Default Gamescope Parameters (used when game enables Gamescope with blank parameters)
+            </label>
+            <div class="runtime-path-controls">
+              <input
+                id="gamescope-default-params"
+                type="text"
+                value={runtimeStore.gamescopeDefaultParams}
+                placeholder="-W 1920 -H 1080 -f --force-grab-cursor"
+                onchange={(e) =>
+                  runtimeStore.setGamescopeDefaultParams(e.currentTarget.value)}
+              />
+              {#if runtimeStore.gamescopeDefaultParams}
+                <button
+                  class="path-btn secondary"
+                  onclick={() => runtimeStore.setGamescopeDefaultParams('')}
+                >
+                  Reset
+                </button>
+              {/if}
+            </div>
+          </div>
         </div>
 
         <div class="deps-block">

@@ -49,6 +49,8 @@
   // Jiten character count is now pre-fetched at startup and stored in game data
   const jitenCharCount = $derived(getAvailable(novel.jiten_char_count));
 
+  const isLinux = platform() === 'linux';
+
   const TABS: Tab[] = $derived([
     {
       label: 'Progress Overview',
@@ -68,6 +70,13 @@
       label: 'Notes',
       id: 'notes',
       visible: true,
+      disabled: false,
+      loading: false,
+    },
+    {
+      label: 'Launch & Runtime',
+      id: 'launch',
+      visible: isLinux,
       disabled: false,
       loading: false,
     },
@@ -204,6 +213,8 @@
       {novel}
       bind:selectedTab
       tabs={TABS}
+      {playing}
+      onStopGame={gameActions.stopGame}
       hoursPlayed={stats.hoursPlayed}
       minutesPlayed={stats.minutesPlayed}
       todayHoursPlayed={stats.todayHoursPlayed}

@@ -1,7 +1,14 @@
 import { settingsStore } from '$lib/stores/settings.svelte';
 import * as gamesService from '$lib/services/games.service';
 import { toast } from 'svelte-sonner';
-import type { Game, GameDto, Novel, Options, ProcessItem } from '$lib/types';
+import type {
+  Game,
+  GameDto,
+  GameLaunchConfig,
+  Novel,
+  Options,
+  ProcessItem,
+} from '$lib/types';
 import { getPreferredTitle } from '$lib/util';
 
 class GamesStore {
@@ -250,6 +257,20 @@ class GamesStore {
       }
       console.error(`Failed to set notes for game ${gameId}:`, error);
       toast.error(`Failed to save notes: ${error}`);
+      throw error;
+    }
+  }
+
+  async updateLaunchConfig(
+    gameId: string,
+    launchConfig: GameLaunchConfig,
+  ): Promise<void> {
+    try {
+      await gamesService.updateLaunchConfig(gameId, launchConfig);
+      await this.refresh();
+    } catch (error) {
+      console.error(`Failed to save launch config for ${gameId}:`, error);
+      toast.error(`Failed to save launch configuration: ${error}`);
       throw error;
     }
   }

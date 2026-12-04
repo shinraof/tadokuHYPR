@@ -1,8 +1,15 @@
 import type {
   CodecInfo,
   CreatePrefixRequest,
+  DetectedRegistryKey,
   EditPrefixRequest,
+  EnvPreset,
+  GamescopeConfig,
   InstalledRunner,
+  LaunchCommandPreview,
+  LaunchLogEntry,
+  PrefixMigrationRequest,
+  PrefixMigrationResult,
   PrefixUtility,
   PrefixView,
   ResolvedRuntimePaths,
@@ -116,4 +123,80 @@ export async function runPrefixUtility(
 
 export async function openPrefixTerminal(prefixName: string): Promise<void> {
   return invoke('open_prefix_terminal', { prefixName });
+}
+
+export async function testGameInPrefix(
+  gameId: string,
+  prefixName: string,
+  envOverrides?: Record<string, string>,
+  gamescopeOverride?: GamescopeConfig,
+): Promise<void> {
+  return invoke('test_game_in_prefix', {
+    gameId,
+    prefixName,
+    envOverrides: envOverrides ?? null,
+    gamescopeOverride: gamescopeOverride ?? null,
+  });
+}
+
+export async function previewLaunchCommand(
+  gameId: string,
+  prefixOverride?: string | null,
+  envOverrides?: Record<string, string>,
+  gamescopeOverride?: GamescopeConfig,
+): Promise<LaunchCommandPreview> {
+  return invoke('preview_launch_command', {
+    gameId,
+    prefixOverride: prefixOverride ?? null,
+    envOverrides: envOverrides ?? null,
+    gamescopeOverride: gamescopeOverride ?? null,
+  });
+}
+
+export async function getGameLaunchLogs(
+  gameId: string,
+): Promise<LaunchLogEntry[]> {
+  return invoke('get_game_launch_logs', { gameId });
+}
+
+export async function clearGameLaunchLogs(gameId: string): Promise<void> {
+  return invoke('clear_game_launch_logs', { gameId });
+}
+
+export async function listEnvPresets(): Promise<EnvPreset[]> {
+  return invoke('list_env_presets');
+}
+
+export async function saveCustomEnvPreset(
+  preset: EnvPreset,
+): Promise<EnvPreset[]> {
+  return invoke('save_custom_env_preset', { preset });
+}
+
+export async function deleteCustomEnvPreset(key: string): Promise<EnvPreset[]> {
+  return invoke('delete_custom_env_preset', { key });
+}
+
+export async function getGamescopeDefaultParams(): Promise<string> {
+  return invoke('get_gamescope_default_params');
+}
+
+export async function setGamescopeDefaultParams(params: string): Promise<void> {
+  return invoke('set_gamescope_default_params', { params });
+}
+
+export async function detectGameRegistryKeys(
+  gameId: string,
+  prefixName?: string | null,
+): Promise<DetectedRegistryKey[]> {
+  return invoke('detect_game_registry_keys', {
+    gameId,
+    prefixName: prefixName ?? null,
+  });
+}
+
+export async function migrateGameBetweenPrefixes(
+  request: PrefixMigrationRequest,
+): Promise<PrefixMigrationResult> {
+  return invoke('migrate_game_between_prefixes', { request });
 }

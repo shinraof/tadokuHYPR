@@ -4,6 +4,7 @@
   import bbobHTML from '@bbob/html';
   import html5Preset from '@bbob/preset-html5';
   import { fly } from 'svelte/transition';
+  import { platform } from '@tauri-apps/plugin-os';
   import { revealItemInDir, openUrl } from '@tauri-apps/plugin-opener';
   import type { Novel } from '$lib/types';
   import { gamesStore } from '$lib/stores/games.svelte';
@@ -140,6 +141,14 @@
         <p class="alt-title">{novel.title}</p>
       {:else}
         <h1>{novel.title}</h1>
+      {/if}
+      {#if platform() === 'linux' && novel.launch_config?.target?.type === 'prefix' && novel.launch_config.target.value}
+        <div class="prefix-badge-row">
+          <span class="prefix-badge">
+            <i class="fa-solid fa-layer-group"></i>
+            {novel.launch_config.target.value}
+          </span>
+        </div>
       {/if}
       <p class="description">
         <!-- eslint-disable svelte/no-at-html-tags -->
@@ -374,6 +383,26 @@
     font-weight: 500;
     font-style: italic;
     opacity: 0.8;
+  }
+
+  .prefix-badge-row {
+    margin: 0.35rem 0 0.25rem 0;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+  }
+
+  .prefix-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    padding: 0.2rem 0.65rem;
+    border-radius: 999px;
+    font-size: 0.78rem;
+    font-weight: 600;
+    background: color-mix(in srgb, var(--primary) 18%, transparent);
+    color: var(--primary);
+    border: 1px solid color-mix(in srgb, var(--primary) 38%, transparent);
   }
 
   .description {

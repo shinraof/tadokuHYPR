@@ -2,6 +2,7 @@ pub mod discord;
 pub mod game_manager;
 pub mod game_saver;
 pub mod jiten;
+pub mod launchers;
 pub mod playtime;
 pub mod runtime;
 pub mod state;

@@ -169,7 +169,7 @@ impl PlaytimeService {
     }
 
     pub fn end_session(&self) {
-        let (unflushed_seconds, chars_read, game_id) = {
+        let (unflushed_seconds, chars_read, game_id, exit_script, exit_script_cwd) = {
             let state = self.app_handle.state::<ManagedState>();
             let mut state = match state.lock() {
                 Ok(s) => s,
@@ -179,7 +179,13 @@ impl PlaytimeService {
                 }
             };
             let game_state = match state.game.take() {
-                Some(g) => (g.unflushed_seconds, g.chars_read, g.id),
+                Some(g) => (
+                    g.unflushed_seconds,
+                    g.chars_read,
+                    g.id,
+                    g.exit_script,
+                    g.exit_script_cwd,
+                ),
                 None => return,
             };
 
@@ -206,6 +212,17 @@ impl PlaytimeService {
             .emit("current_game", serde_json::json!(null))
         {
             error!("Error happened while emitting current_game event: {}", e);
+        }
+
+        if let Some(script) = exit_script {
+            if !script.trim().is_empty() {
+                crate::services::launchers::run_exit_script(
+                    &self.app_handle,
+                    &game_id,
+                    &script,
+                    exit_script_cwd.as_deref(),
+                );
+            }
         }
     }
 }

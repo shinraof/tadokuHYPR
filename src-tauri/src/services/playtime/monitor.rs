@@ -33,7 +33,7 @@ impl ProcessMonitor {
                 loop {
                     interval.tick().await;
 
-                    let (pid, process_path, playtime_mode) = {
+                    let (pid, process_path, active_prefix_path, playtime_mode) = {
                         let state = app_handle.state::<ManagedState>();
                         let mut state = state.lock()?;
                         let game_state = state
@@ -43,6 +43,7 @@ impl ProcessMonitor {
                         (
                             game_state.pid,
                             game_state.process_file_path.clone(),
+                            game_state.active_prefix_path.clone(),
                             state.settings.playtime_mode,
                         )
                     };
@@ -58,8 +59,9 @@ impl ProcessMonitor {
                     if !process_exists {
                         // Check if a child / preloader process is running under the configured path
                         let new_pid =
-                            crate::services::system::SystemService::get_pid_from_process_path(
+                            crate::services::system::SystemService::get_pid_from_process_path_scoped(
                                 &process_path,
+                                active_prefix_path.as_deref(),
                             );
                         if let Some(new_pid) = new_pid.filter(|p| p.as_u32() != pid) {
                             debug!(

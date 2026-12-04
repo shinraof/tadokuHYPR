@@ -10,9 +10,10 @@ use tauri::AppHandle;
 
 /// Opens a game and sets its PID in local state
 #[tauri::command]
-pub fn open_game(app_handle: AppHandle, game_id: String) -> CmdResult<()> {
+pub async fn open_game(app_handle: AppHandle, game_id: String) -> CmdResult<()> {
     GameManager::new(&app_handle)
         .open(game_id)
+        .await
         .context("Failed to open game")?;
     Ok(())
 }
