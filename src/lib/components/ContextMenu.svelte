@@ -11,11 +11,14 @@
   import { resolve } from '$app/paths';
   import { platform } from '@tauri-apps/plugin-os';
   import { runtimeStore } from '$lib/stores/runtime.svelte';
+  import ExportConfigDialog from '$lib/components/novel/ExportConfigDialog.svelte';
+  import type { Novel } from '$lib/types';
 
   // svelte-ignore non_reactive_update
   let menuRef: HTMLDivElement;
   let showStatusSubmenu = $state(false);
   let isDeleteDialogOpen = $state(false);
+  let exportTargetGame = $state<Novel | null>(null);
 
   let openSubmenuLeft = $state(false);
 
@@ -228,6 +231,17 @@
       </button>
 
       <button
+        class="menu-item"
+        onclick={() => {
+          exportTargetGame = game ?? null;
+          close();
+        }}
+      >
+        <i class="fa-solid fa-file-export"></i>
+        Export Config…
+      </button>
+
+      <button
         class="menu-item danger"
         onclick={async () => {
           isDeleteDialogOpen = true;
@@ -250,6 +264,12 @@
     message={`Are you sure you want to delete <i class="danger-highlight">${game.title}</i> ?`}
   />
 {/if}
+
+<ExportConfigDialog
+  isOpen={Boolean(exportTargetGame)}
+  game={exportTargetGame}
+  onClose={() => (exportTargetGame = null)}
+/>
 
 <style>
   .context-menu {

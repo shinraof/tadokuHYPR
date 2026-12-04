@@ -158,7 +158,13 @@ pub fn run() {
             commands::launch::launch_texthooker,
             commands::launch::get_emulators_settings,
             commands::launch::set_emulators_settings,
-            commands::launch::get_pc98_bios_status
+            commands::launch::get_pc98_bios_status,
+            commands::vndb::fetch_vn_by_id,
+            commands::config_io::export_game_config,
+            commands::config_io::export_prefix_config,
+            commands::config_io::inspect_config_file,
+            commands::config_io::import_game_config,
+            commands::config_io::import_prefix_config
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");

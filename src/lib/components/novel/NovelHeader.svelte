@@ -27,6 +27,8 @@
     onResetStats: () => void;
     onDeleteDialog: () => void;
     onDownloadCharacters: () => void;
+    onExportConfig?: () => void;
+    onImportConfig?: () => void;
   };
 
   let {
@@ -41,6 +43,8 @@
     onResetStats,
     onDeleteDialog,
     onDownloadCharacters,
+    onExportConfig,
+    onImportConfig,
   }: Props = $props();
 
   const altTitle = $derived(getAvailable(novel.alt_title));
@@ -319,6 +323,30 @@
                 <i class="fa-solid fa-user-plus"></i>
                 Download Characters
               </button>
+            {/if}
+
+            {#if onExportConfig || onImportConfig}
+              <div class="menu-divider"></div>
+
+              {#if onExportConfig}
+                <button
+                  onclick={withMenuClose(onExportConfig, closeMenu)}
+                  class="menu-item"
+                >
+                  <i class="fa-solid fa-file-export"></i>
+                  Export Config…
+                </button>
+              {/if}
+
+              {#if onImportConfig}
+                <button
+                  onclick={withMenuClose(onImportConfig, closeMenu)}
+                  class="menu-item"
+                >
+                  <i class="fa-solid fa-file-import"></i>
+                  Import Config…
+                </button>
+              {/if}
             {/if}
 
             <div class="menu-divider"></div>

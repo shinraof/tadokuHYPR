@@ -53,6 +53,21 @@ pub struct VndbAltTitleGame {
 
 pub struct Vndb;
 
+#[derive(Deserialize, Serialize, Debug, Clone)]
+pub struct VndbLookupImage {
+    pub url: String,
+    pub sexual: f32,
+}
+
+#[derive(Deserialize, Serialize, Debug, Clone)]
+pub struct VndbLookupResult {
+    pub id: String,
+    pub title: String,
+    pub alttitle: Option<String>,
+    pub image: Option<VndbLookupImage>,
+    pub description: Option<String>,
+}
+
 impl Vndb {
     pub async fn get_vn_info(key: &str) -> Result<Vec<VndbGame>> {
         info!("Fetching game info for key: {}", key);
@@ -91,6 +106,39 @@ impl Vndb {
 
         debug!("Successfully fetched game info for key: {}", key);
         Ok(json.results)
+    }
+
+    pub async fn get_vn_by_id(vn_id: &str) -> Result<Option<VndbLookupResult>> {
+        info!("Looking up VNDB metadata for id: {}", vn_id);
+
+        let request_data = json!({
+            "filters": ["id", "=", vn_id],
+            "fields": "id, title, alttitle, image.url, image.sexual, description",
+            "results": 1,
+        });
+
+        let client = reqwest::Client::new();
+        let response = client
+            .post(format!("{}/{}", VNDB_URL, "vn"))
+            .json(&request_data)
+            .send()
+            .await
+            .with_context(|| format!("Failed sending VNDB lookup for id: {}", vn_id))?;
+
+        if !response.status().is_success() {
+            anyhow::bail!(
+                "VNDB lookup returned status code {} for id {}",
+                response.status(),
+                vn_id
+            );
+        }
+
+        let json: VndbResponse<VndbLookupResult> = response
+            .json()
+            .await
+            .with_context(|| format!("Failed parsing VNDB lookup response for id: {}", vn_id))?;
+
+        Ok(json.results.into_iter().next())
     }
 
     pub async fn get_vn_characters(vn_id: &str) -> Result<Vec<VndbCharacter>> {

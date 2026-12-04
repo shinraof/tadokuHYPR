@@ -460,7 +460,7 @@ fn detect_runner_kind(path: &Path) -> RunnerKind {
     }
 }
 
-fn detect_source_hint(name: &str, kind: RunnerKind) -> Option<RunnerSource> {
+pub(crate) fn detect_source_hint(name: &str, kind: RunnerKind) -> Option<RunnerSource> {
     let lower = name.to_ascii_lowercase();
     match kind {
         RunnerKind::Proton => {
@@ -482,6 +482,206 @@ fn detect_source_hint(name: &str, kind: RunnerKind) -> Option<RunnerSource> {
             }
         }
     }
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct RunnerDownloadSpec {
+    pub source: RunnerSource,
+    pub tag: String,
+    pub variant_id: String,
+}
+
+pub fn parse_runner_download_spec(
+    runner_name: &str,
+    runner_type: RunnerKind,
+    source_hint: Option<RunnerSource>,
+) -> Option<RunnerDownloadSpec> {
+    let trimmed = runner_name.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+
+    let base = Path::new(trimmed)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or(trimmed)
+        .trim();
+    if base.is_empty() {
+        return None;
+    }
+
+    let lower = base.to_ascii_lowercase();
+    let source = source_hint
+        .or_else(|| detect_source_hint(base, runner_type))
+        .or_else(|| {
+            if runner_type == RunnerKind::Proton && lower.starts_with("ge-proton") {
+                Some(RunnerSource::ProtonGe)
+            } else {
+                None
+            }
+        })?;
+
+    match source {
+        RunnerSource::ProtonGe => Some(RunnerDownloadSpec {
+            source,
+            tag: base.to_string(),
+            variant_id: String::from("x86_64"),
+        }),
+        RunnerSource::WineKron4ek => {
+            if !lower.starts_with("wine-") {
+                return None;
+            }
+            let after_wine = &base[5..];
+            let after_wine_lower = &lower[5..];
+            let (tag, variant_id) = if after_wine_lower.ends_with("-amd64-wow64") {
+                let end = after_wine.len() - "-amd64-wow64".len();
+                (&after_wine[..end], "wow64")
+            } else if after_wine_lower.ends_with("-amd64") {
+                let end = after_wine.len() - "-amd64".len();
+                (&after_wine[..end], "amd64")
+            } else if after_wine_lower.ends_with("-wow64") {
+                let end = after_wine.len() - "-wow64".len();
+                (&after_wine[..end], "wow64")
+            } else {
+                return None;
+            };
+
+            if tag.is_empty() {
+                return None;
+            }
+
+            Some(RunnerDownloadSpec {
+                source,
+                tag: tag.to_string(),
+                variant_id: variant_id.to_string(),
+            })
+        }
+        RunnerSource::ProtonCachyos => {
+            let (stripped_variant, variant_id) = if lower.ends_with("-x86_64_v3-llvm") {
+                (&base[..base.len() - "-x86_64_v3-llvm".len()], "x86_64_v3_llvm")
+            } else if lower.ends_with("-x86_64-llvm") {
+                (&base[..base.len() - "-x86_64-llvm".len()], "x86_64_llvm")
+            } else if lower.ends_with("-x86_64_v3") {
+                (&base[..base.len() - "-x86_64_v3".len()], "x86_64_v3")
+            } else if lower.ends_with("-x86_64") {
+                (&base[..base.len() - "-x86_64".len()], "x86_64")
+            } else {
+                (base, "x86_64")
+            };
+
+            let tag = if stripped_variant.to_ascii_lowercase().starts_with("proton-") {
+                &stripped_variant[7..]
+            } else {
+                stripped_variant
+            };
+            if tag.is_empty() {
+                return None;
+            }
+
+            Some(RunnerDownloadSpec {
+                source,
+                tag: tag.to_string(),
+                variant_id: variant_id.to_string(),
+            })
+        }
+        RunnerSource::ProtonSalkim => {
+            let (tag, variant_id) = if lower.ends_with("-x86_64_wow64") {
+                (&base[..base.len() - "-x86_64_wow64".len()], "x86_64_wow64")
+            } else if lower.ends_with("_wow64") {
+                (&base[..base.len() - "_wow64".len()], "x86_64_wow64")
+            } else if lower.ends_with("-wow64") {
+                (&base[..base.len() - "-wow64".len()], "x86_64_wow64")
+            } else if lower.ends_with("-x86_64_v3") {
+                (&base[..base.len() - "-x86_64_v3".len()], "x86_64_v3")
+            } else if lower.ends_with("-x86_64") {
+                (&base[..base.len() - "-x86_64".len()], "x86_64")
+            } else {
+                (base, "x86_64")
+            };
+            if tag.is_empty() {
+                return None;
+            }
+
+            Some(RunnerDownloadSpec {
+                source,
+                tag: tag.to_string(),
+                variant_id: variant_id.to_string(),
+            })
+        }
+    }
+}
+
+fn asset_stem(asset_name: &str) -> &str {
+    asset_name
+        .strip_suffix(".tar.gz")
+        .or_else(|| asset_name.strip_suffix(".tar.xz"))
+        .unwrap_or(asset_name)
+}
+
+pub async fn resolve_remote_runner_release(
+    runner_name: &str,
+    runner_type: RunnerKind,
+    source_hint: Option<RunnerSource>,
+) -> Result<Option<RunnerDownloadSpec>> {
+    let base = Path::new(runner_name.trim())
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or(runner_name)
+        .trim();
+    if base.is_empty() {
+        return Ok(None);
+    }
+
+    let guessed = parse_runner_download_spec(base, runner_type, source_hint);
+    let mut candidate_sources: Vec<RunnerSource> = Vec::new();
+    if let Some(src) = source_hint.or_else(|| guessed.as_ref().map(|g| g.source)) {
+        candidate_sources.push(src);
+    } else if runner_type == RunnerKind::Wine {
+        candidate_sources.push(RunnerSource::WineKron4ek);
+    } else {
+        candidate_sources.push(RunnerSource::ProtonGe);
+        candidate_sources.push(RunnerSource::ProtonCachyos);
+        candidate_sources.push(RunnerSource::ProtonSalkim);
+    }
+
+    for source in candidate_sources {
+        let Ok(releases) = fetch_runner_releases(source, 1, 30, true).await else {
+            continue;
+        };
+        for release in releases {
+            for variant in &release.variants {
+                let stem = asset_stem(&variant.asset_name);
+                if stem.eq_ignore_ascii_case(base) {
+                    return Ok(Some(RunnerDownloadSpec {
+                        source,
+                        tag: release.tag.clone(),
+                        variant_id: variant.id.clone(),
+                    }));
+                }
+            }
+            if release.tag.eq_ignore_ascii_case(base) {
+                let preferred_variant = guessed
+                    .as_ref()
+                    .and_then(|g| {
+                        release
+                            .variants
+                            .iter()
+                            .find(|v| v.id == g.variant_id)
+                            .map(|v| v.id.clone())
+                    })
+                    .or_else(|| release.variants.first().map(|v| v.id.clone()));
+                if let Some(variant_id) = preferred_variant {
+                    return Ok(Some(RunnerDownloadSpec {
+                        source,
+                        tag: release.tag,
+                        variant_id,
+                    }));
+                }
+            }
+        }
+    }
+
+    Ok(None)
 }
 
 #[derive(Deserialize)]
@@ -668,13 +868,14 @@ pub async fn download_and_install_runner(
     ];
     emitter.started(format!("Installing {} ({})", source.display_name(), tag), &steps);
 
-    let outcome = download_and_install_inner(
+    let outcome = download_and_install_with_emitter(
         app_handle,
         paths,
         source,
         tag,
         variant_id,
         task_id,
+        0,
         &cancel,
         &emitter,
     )
@@ -700,6 +901,32 @@ pub async fn download_and_install_runner(
 }
 
 #[allow(clippy::too_many_arguments)]
+pub(crate) async fn download_and_install_with_emitter(
+    app_handle: &AppHandle,
+    paths: &ResolvedRuntimePaths,
+    source: RunnerSource,
+    tag: &str,
+    variant_id: &str,
+    task_id: &str,
+    step_offset: usize,
+    cancel: &CancellationToken,
+    emitter: &TaskEmitter<'_>,
+) -> Result<InstalledRunner> {
+    download_and_install_inner(
+        app_handle,
+        paths,
+        source,
+        tag,
+        variant_id,
+        task_id,
+        step_offset,
+        cancel,
+        emitter,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
 async fn download_and_install_inner(
     app_handle: &AppHandle,
     paths: &ResolvedRuntimePaths,
@@ -707,6 +934,7 @@ async fn download_and_install_inner(
     tag: &str,
     variant_id: &str,
     task_id: &str,
+    step_offset: usize,
     cancel: &CancellationToken,
     emitter: &TaskEmitter<'_>,
 ) -> Result<InstalledRunner> {
@@ -714,7 +942,7 @@ async fn download_and_install_inner(
         anyhow::bail!("Cancelled by user");
     }
 
-    emitter.progress(0, "Fetching release metadata", 0, format!("Tag {}", tag));
+    emitter.progress(step_offset, "Fetching release metadata", 0, format!("Tag {}", tag));
     emitter.log(
         "info",
         format!("Fetching {} release metadata for tag '{}'...", source.display_name(), tag),
@@ -745,7 +973,7 @@ async fn download_and_install_inner(
 
     let result = async {
         // Step 2: Download archive
-        emitter.progress(1, "Downloading archive", 0, &variant.asset_name);
+        emitter.progress(step_offset + 1, "Downloading archive", 0, &variant.asset_name);
         emitter.log("info", format!("Downloading {}", variant.download_url));
 
         download_stream_to_file(
@@ -753,6 +981,7 @@ async fn download_and_install_inner(
             &variant.download_url,
             &part_path,
             variant.size_bytes,
+            step_offset + 1,
             cancel,
             emitter,
         )
@@ -766,7 +995,7 @@ async fn download_and_install_inner(
         if let (Some(checksum_url), Some(checksum_kind)) =
             (&variant.checksum_url, variant.checksum_kind)
         {
-            emitter.progress(2, "Verifying checksum", 0, "Fetching checksum");
+            emitter.progress(step_offset + 2, "Verifying checksum", 0, "Fetching checksum");
             emitter.log("info", format!("Verifying checksum from {}", checksum_url));
             verify_downloaded_checksum(
                 &client,
@@ -778,10 +1007,15 @@ async fn download_and_install_inner(
                 emitter,
             )
             .await?;
-            emitter.progress(2, "Verifying checksum", 100, "Checksum verified");
+            emitter.progress(step_offset + 2, "Verifying checksum", 100, "Checksum verified");
             emitter.log("info", "Checksum verification passed.");
         } else {
-            emitter.progress(2, "Verifying checksum", 100, "No checksum published");
+            emitter.progress(
+                step_offset + 2,
+                "Verifying checksum",
+                100,
+                "No checksum published",
+            );
             emitter.log("warn", "No checksum asset published for this release; skipping.");
         }
 
@@ -790,7 +1024,7 @@ async fn download_and_install_inner(
         }
 
         // Step 4: Extract archive into isolated temp dir, then move into dest_dir
-        emitter.progress(3, "Extracting runner", 15, &variant.asset_name);
+        emitter.progress(step_offset + 3, "Extracting runner", 15, &variant.asset_name);
         emitter.log("info", format!("Extracting {}...", variant.asset_name));
 
         let part_for_extract = part_path.clone();
@@ -814,7 +1048,12 @@ async fn download_and_install_inner(
             );
         }
 
-        emitter.progress(3, "Extracting runner", 90, "Finalizing installation");
+        emitter.progress(
+            step_offset + 3,
+            "Extracting runner",
+            90,
+            "Finalizing installation",
+        );
         if final_runner_path.exists() {
             emitter.log(
                 "info",
@@ -849,6 +1088,8 @@ async fn download_and_install_inner(
             || variant.id.contains("wow64");
         let used_by_prefixes = usage.get(&top_dir_name).cloned().unwrap_or_default();
 
+        emitter.progress(step_offset + 3, "Extracting runner", 100, "Installed");
+
         Ok(InstalledRunner {
             name: top_dir_name,
             path: final_runner_path.to_string_lossy().into_owned(),
@@ -873,6 +1114,7 @@ async fn download_stream_to_file(
     url: &str,
     dest_path: &Path,
     expected_size: u64,
+    step_index: usize,
     cancel: &CancellationToken,
     emitter: &TaskEmitter<'_>,
 ) -> Result<()> {
@@ -936,12 +1178,12 @@ async fn download_stream_to_file(
             } else {
                 format!("{:.1} MB", downloaded as f64 / (1024.0 * 1024.0))
             };
-            emitter.progress(1, "Downloading archive", percent, detail);
+            emitter.progress(step_index, "Downloading archive", percent, detail);
         }
     }
 
     file.flush().await.context("Failed to flush download file")?;
-    emitter.progress(1, "Downloading archive", 100, "Download complete");
+    emitter.progress(step_index, "Downloading archive", 100, "Download complete");
     Ok(())
 }
 
@@ -1428,5 +1670,61 @@ mod tests {
         assert!(is_runner_valid(&out_dir.join("sample-runner")));
 
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn parses_runner_download_specs_for_all_sources() {
+        assert_eq!(
+            parse_runner_download_spec("GE-Proton10-34", RunnerKind::Proton, None),
+            Some(RunnerDownloadSpec {
+                source: RunnerSource::ProtonGe,
+                tag: "GE-Proton10-34".into(),
+                variant_id: "x86_64".into(),
+            })
+        );
+
+        assert_eq!(
+            parse_runner_download_spec("wine-10.4-amd64-wow64", RunnerKind::Wine, None),
+            Some(RunnerDownloadSpec {
+                source: RunnerSource::WineKron4ek,
+                tag: "10.4".into(),
+                variant_id: "wow64".into(),
+            })
+        );
+
+        assert_eq!(
+            parse_runner_download_spec("wine-10.4-staging-amd64", RunnerKind::Wine, None),
+            Some(RunnerDownloadSpec {
+                source: RunnerSource::WineKron4ek,
+                tag: "10.4-staging".into(),
+                variant_id: "amd64".into(),
+            })
+        );
+
+        assert_eq!(
+            parse_runner_download_spec(
+                "proton-cachyos-10.0-20260207-slr-x86_64_v3-llvm",
+                RunnerKind::Proton,
+                None
+            ),
+            Some(RunnerDownloadSpec {
+                source: RunnerSource::ProtonCachyos,
+                tag: "cachyos-10.0-20260207-slr".into(),
+                variant_id: "x86_64_v3_llvm".into(),
+            })
+        );
+
+        assert_eq!(
+            parse_runner_download_spec(
+                "proton-wineland-11.0-20261202-x86_64_wow64",
+                RunnerKind::Proton,
+                None
+            ),
+            Some(RunnerDownloadSpec {
+                source: RunnerSource::ProtonSalkim,
+                tag: "proton-wineland-11.0-20261202".into(),
+                variant_id: "x86_64_wow64".into(),
+            })
+        );
     }
 }

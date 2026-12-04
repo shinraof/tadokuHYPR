@@ -1,11 +1,17 @@
 import type {
   CodecInfo,
+  ConfigImportPreview,
   CreatePrefixRequest,
   DetectedRegistryKey,
   EditPrefixRequest,
   EmulatorsSettings,
   EnvPreset,
+  ExportFormat,
+  ExportSummary,
   GamescopeConfig,
+  ImportGameConfigRequest,
+  ImportGameConfigResult,
+  ImportPrefixConfigRequest,
   InstalledRunner,
   LaunchCommandPreview,
   LaunchLogEntry,
@@ -21,6 +27,7 @@ import type {
   SystemDependencyStatus,
   TexthookerLaunchResult,
   TexthookerSettings,
+  VndbLookupResult,
   WinetrickPreset,
 } from '$lib/types';
 import { invoke } from '@tauri-apps/api/core';
@@ -237,4 +244,45 @@ export async function setEmulatorsSettings(
 
 export async function getPc98BiosStatus(): Promise<Pc98BiosStatus> {
   return invoke('get_pc98_bios_status');
+}
+
+export async function exportGameConfig(
+  gameId: string,
+  format: ExportFormat,
+  destPath: string,
+): Promise<ExportSummary> {
+  return invoke('export_game_config', { gameId, format, destPath });
+}
+
+export async function exportPrefixConfig(
+  prefixName: string,
+  destPath: string,
+): Promise<ExportSummary> {
+  return invoke('export_prefix_config', { prefixName, destPath });
+}
+
+export async function inspectConfigFile(
+  filePath: string,
+): Promise<ConfigImportPreview> {
+  return invoke('inspect_config_file', { filePath });
+}
+
+export async function importGameConfig(
+  request: ImportGameConfigRequest,
+  taskId: string,
+): Promise<ImportGameConfigResult> {
+  return invoke('import_game_config', { request, taskId });
+}
+
+export async function importPrefixConfig(
+  request: ImportPrefixConfigRequest,
+  taskId: string,
+): Promise<PrefixView> {
+  return invoke('import_prefix_config', { request, taskId });
+}
+
+export async function fetchVnById(
+  vnId: string,
+): Promise<VndbLookupResult | null> {
+  return invoke('fetch_vn_by_id', { vnId });
 }

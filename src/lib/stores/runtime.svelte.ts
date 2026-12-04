@@ -2,10 +2,16 @@ import { gamesStore } from '$lib/stores/games.svelte';
 import * as runtimeService from '$lib/services/runtime.service';
 import type {
   CodecInfo,
+  ConfigImportPreview,
   CreatePrefixRequest,
   EditPrefixRequest,
   EmulatorsSettings,
   EnvPreset,
+  ExportFormat,
+  ExportSummary,
+  ImportGameConfigRequest,
+  ImportGameConfigResult,
+  ImportPrefixConfigRequest,
   InstalledRunner,
   Pc98BiosStatus,
   PrefixUtility,
@@ -127,16 +133,7 @@ class RuntimeStore {
     }
     this.#initialized = true;
 
-    await Promise.all([
-      this.refreshEmulatorsSettings(),
-      this.refreshPc98BiosStatus(),
-    ]);
-
-    if (platform() !== 'linux') {
-      return;
-    }
-
-    this.#unlisteners = await Promise.all([
+    const taskUnlisteners = await Promise.all([
       listen<RuntimeTaskStarted>('runtime_task_started', (event) => {
         const p = event.payload;
         this.activeTask = {
@@ -182,20 +179,32 @@ class RuntimeStore {
           error: p.error,
           percent: p.success ? 100 : this.activeTask.percent,
         };
-        if (p.success) {
+        if (p.success && platform() === 'linux') {
           void Promise.all([
             this.refreshInstalled(),
             this.refreshPrefixes(),
           ]);
         }
       }),
-      listen<{ game_id: string; error: string }>(
-        'texthooker_error',
-        (event) => {
-          toast.error(`Texthooker auto-launch failed: ${event.payload.error}`);
-        },
-      ),
     ]);
+    this.#unlisteners = [...taskUnlisteners];
+
+    await Promise.all([
+      this.refreshEmulatorsSettings(),
+      this.refreshPc98BiosStatus(),
+    ]);
+
+    if (platform() !== 'linux') {
+      return;
+    }
+
+    const unlistenTexthooker = await listen<{ game_id: string; error: string }>(
+      'texthooker_error',
+      (event) => {
+        toast.error(`Texthooker auto-launch failed: ${event.payload.error}`);
+      },
+    );
+    this.#unlisteners.push(unlistenTexthooker);
 
     const [, , , codecs, presets, envPresets, gamescopeParams, texthooker] =
       await Promise.all([
@@ -659,6 +668,161 @@ class RuntimeStore {
       this.pc98BiosStatus = await runtimeService.getPc98BiosStatus();
     } catch (error) {
       console.error('Failed to inspect PC-98 BIOS status:', error);
+    }
+  }
+
+  async exportGameConfig(
+    gameId: string,
+    format: ExportFormat,
+    destPath: string,
+  ): Promise<ExportSummary | null> {
+    try {
+      const summary = await runtimeService.exportGameConfig(
+        gameId,
+        format,
+        destPath,
+      );
+      toast.success(`Exported config to ${summary.path}`);
+      return summary;
+    } catch (error) {
+      console.error('Failed to export game config:', error);
+      toast.error(`Failed to export config: ${error}`);
+      return null;
+    }
+  }
+
+  async exportPrefixConfig(
+    prefixName: string,
+    destPath: string,
+  ): Promise<ExportSummary | null> {
+    try {
+      const summary = await runtimeService.exportPrefixConfig(
+        prefixName,
+        destPath,
+      );
+      toast.success(`Exported prefix '${prefixName}' to ${summary.path}`);
+      return summary;
+    } catch (error) {
+      console.error('Failed to export prefix config:', error);
+      toast.error(`Failed to export prefix config: ${error}`);
+      return null;
+    }
+  }
+
+  async inspectConfigFile(
+    filePath: string,
+  ): Promise<ConfigImportPreview | null> {
+    try {
+      return await runtimeService.inspectConfigFile(filePath);
+    } catch (error) {
+      console.error('Failed to inspect config file:', error);
+      toast.error(`Invalid config file: ${error}`);
+      return null;
+    }
+  }
+
+  async importGameConfig(
+    request: ImportGameConfigRequest,
+  ): Promise<ImportGameConfigResult | null> {
+    if (this.activeTask?.running) {
+      toast.info('A runtime task is already in progress.');
+      this.consoleOpen = true;
+      return null;
+    }
+
+    const taskId = crypto.randomUUID();
+    this.activeTask = {
+      taskId,
+      title: `Importing config: ${request.title || 'Game'}`,
+      steps: ['Preparing import'],
+      stepIndex: 0,
+      stepLabel: 'Preparing...',
+      percent: 0,
+      detail: '',
+      running: true,
+      success: null,
+      error: null,
+      logs: [],
+    };
+    this.consoleOpen = true;
+
+    try {
+      const result = await runtimeService.importGameConfig(request, taskId);
+      if (platform() === 'linux') {
+        await Promise.all([
+          gamesStore.refresh(),
+          this.refreshPrefixes(),
+          this.refreshInstalled(),
+          this.refreshEnvPresets(),
+        ]);
+      } else {
+        await gamesStore.refresh();
+      }
+      toast.success(
+        request.existing_game_id
+          ? `Applied config to '${result.title}'`
+          : `Imported '${result.title}'`,
+      );
+      return result;
+    } catch (error) {
+      console.error('Failed to import game config:', error);
+      const msg = String(error);
+      if (msg.toLowerCase().includes('cancel')) {
+        toast.info('Config import cancelled');
+      } else {
+        toast.error(`Config import failed: ${msg}`);
+      }
+      if (platform() === 'linux') {
+        await Promise.all([this.refreshPrefixes(), this.refreshInstalled()]);
+      }
+      return null;
+    }
+  }
+
+  async importPrefixConfig(
+    request: ImportPrefixConfigRequest,
+  ): Promise<PrefixView | null> {
+    if (platform() !== 'linux') {
+      toast.error('Importing prefixes is only supported on Linux.');
+      return null;
+    }
+    if (this.activeTask?.running) {
+      toast.info('A runtime task is already in progress.');
+      this.consoleOpen = true;
+      return null;
+    }
+
+    const taskId = crypto.randomUUID();
+    this.activeTask = {
+      taskId,
+      title: `Importing prefix${request.prefix_name_override ? `: ${request.prefix_name_override}` : ''}`,
+      steps: ['Preparing prefix import'],
+      stepIndex: 0,
+      stepLabel: 'Preparing...',
+      percent: 0,
+      detail: '',
+      running: true,
+      success: null,
+      error: null,
+      logs: [],
+    };
+    this.consoleOpen = true;
+
+    try {
+      const view = await runtimeService.importPrefixConfig(request, taskId);
+      await Promise.all([this.refreshPrefixes(), this.refreshInstalled()]);
+      toast.success(`Imported prefix '${view.name}'`);
+      return view;
+    } catch (error) {
+      console.error('Failed to import prefix config:', error);
+      const msg = String(error);
+      if (msg.toLowerCase().includes('cancel')) {
+        toast.info('Prefix import cancelled');
+      } else {
+        toast.error(`Prefix import failed: ${msg}`);
+      }
+      await Promise.all([this.refreshPrefixes(), this.refreshInstalled()]);
+      return null;
     }
   }
 }

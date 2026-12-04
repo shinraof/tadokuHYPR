@@ -1,3 +1,4 @@
+pub mod config_io;
 pub mod discord;
 pub mod game_manager;
 pub mod game_saver;

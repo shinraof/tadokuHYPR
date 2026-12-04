@@ -1,17 +1,19 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { open } from '@tauri-apps/plugin-dialog';
+  import { open, save } from '@tauri-apps/plugin-dialog';
   import { revealItemInDir } from '@tauri-apps/plugin-opener';
   import { toast } from 'svelte-sonner';
   import CloseIcon from '$lib/components/CloseIcon.svelte';
   import ConfirmDialog from '$lib/components/ConfirmDialog.svelte';
   import Dialog from '$lib/components/Dialog.svelte';
   import InfoNote from '$lib/components/InfoNote.svelte';
+  import ImportPrefixDialog from '$lib/components/runtime/ImportPrefixDialog.svelte';
   import { runtimeStore } from '$lib/stores/runtime.svelte';
   import type { PrefixArch, PrefixView } from '$lib/types';
 
   let searchQuery = $state('');
   let openToolsMenuFor = $state<string | null>(null);
+  let importModalOpen = $state(false);
 
   // Create / Edit modal state
   let formModalOpen = $state(false);
@@ -274,6 +276,18 @@
     }
   }
 
+  async function exportPrefix(prefix: PrefixView) {
+    openToolsMenuFor = null;
+    const dest = await save({
+      title: `Export Prefix: ${prefix.name}`,
+      defaultPath: `${prefix.name}.prefix.json`,
+      filters: [{ name: 'JSON Config', extensions: ['json'] }],
+    });
+    if (dest) {
+      await runtimeStore.exportPrefixConfig(prefix.name, dest);
+    }
+  }
+
   function handleWindowClick(e: MouseEvent) {
     if (!openToolsMenuFor) return;
     const target = e.target as HTMLElement | null;
@@ -296,6 +310,14 @@
         </p>
       </div>
       <div class="header-tools">
+        <button
+          class="action-btn"
+          onclick={() => (importModalOpen = true)}
+          disabled={Boolean(runtimeStore.activeTask?.running)}
+        >
+          <i class="fa-solid fa-file-import"></i>
+          Import Prefix
+        </button>
         <button
           class="primary-btn"
           onclick={openCreateModal}
@@ -487,6 +509,13 @@
                     >
                       <i class="fa-solid fa-folder-open"></i>
                       Browse drive_c
+                    </button>
+                    <button
+                      class="menu-item"
+                      onclick={() => exportPrefix(prefix)}
+                    >
+                      <i class="fa-solid fa-file-export"></i>
+                      Export Prefix Config…
                     </button>
                   </div>
                 {/if}
@@ -826,6 +855,11 @@
       : `Are you sure you want to permanently delete prefix <i class="danger-highlight">${deleteTarget.name}</i> and all files in its drive_c?`}
   />
 {/if}
+
+<ImportPrefixDialog
+  isOpen={importModalOpen}
+  onClose={() => (importModalOpen = false)}
+/>
 
 <style>
   .prefixes-layout {

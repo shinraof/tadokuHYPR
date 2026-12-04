@@ -431,3 +431,143 @@ export interface Pc98BiosStatus {
   found_files: string[];
   missing_files: string[];
 }
+
+export type ExportFormat = 'tadoku_hypr' | 'lvnm';
+
+export interface ExportSummary {
+  path: string;
+  format: ExportFormat;
+  included_prefix: boolean;
+}
+
+export interface ExportedPrefixConfig {
+  name: string;
+  runner: string;
+  runner_source: RunnerSource | null;
+  runner_type: RunnerKind;
+  arch: PrefixArch;
+  codecs: string[];
+  winetricks: string[];
+  fonts_linked: boolean;
+  dpi_scaled: boolean;
+  wayland_driver: boolean;
+  dxvk_installed: boolean;
+}
+
+export interface ExportedGameLaunchConfig {
+  target: LaunchTarget;
+  env_vars: Record<string, string>;
+  dll_overrides: Record<string, string>;
+  args: string;
+  pre_launch_args: string;
+  gamescope: GamescopeConfig;
+  umu_gameid: string;
+  umu_store: string;
+  disable_network: boolean;
+  registry_key: string;
+  pc98: Pc98Overrides;
+}
+
+export interface ExportedGameMetadata {
+  id: string | null;
+  title: string;
+  alt_title: string | null;
+  description: string;
+  is_nsfw: boolean;
+  cover_source_url: string | null;
+  launch_config: ExportedGameLaunchConfig;
+}
+
+export type ParsedConfigSource =
+  | 'tadoku_v1_game'
+  | 'tadoku_v1_prefix'
+  | 'lvnm_game'
+  | 'lvnm_prefix';
+
+export type RunnerResolutionStatus =
+  | {
+      status: 'installed';
+      runner_path: string;
+      runner_name: string;
+    }
+  | {
+      status: 'downloadable';
+      source: RunnerSource;
+      tag: string;
+      variant_id: string;
+      runner_name: string;
+    }
+  | {
+      status: 'unresolvable';
+      runner_name: string;
+      reason: string;
+    };
+
+export type PrefixProvisionStatus =
+  | { status: 'not_needed' }
+  | { status: 'exists_locally'; prefix_name: string }
+  | {
+      status: 'will_create';
+      prefix_name: string;
+      runner_status: RunnerResolutionStatus;
+      fonts_warning: string | null;
+    };
+
+export interface ConfigImportPreview {
+  source_format: ParsedConfigSource;
+  has_game: boolean;
+  has_prefix: boolean;
+  exported_at: string | null;
+  game: ExportedGameMetadata | null;
+  prefix: ExportedPrefixConfig | null;
+  prefix_status: PrefixProvisionStatus;
+  existing_game_id: string | null;
+  warnings: string[];
+}
+
+export interface ImportGameConfigRequest {
+  file_path: string;
+  title: string;
+  alt_title: string | null;
+  description: string | null;
+  vndb_id: string | null;
+  is_nsfw: boolean;
+  exe_file_path: string;
+  process_file_path: string | null;
+  cover_image_url_or_path: string | null;
+  include_characters: boolean;
+  existing_game_id: string | null;
+  target_prefix_name: string | null;
+  runner_path_override: string | null;
+  reuse_existing_prefix: boolean;
+  skip_prefix_provisioning: boolean;
+  register_env_presets: boolean;
+}
+
+export interface ImportGameConfigResult {
+  game_id: string;
+  title: string;
+  prefix_name: string | null;
+  created_prefix: boolean;
+  installed_runner: string | null;
+  warnings: string[];
+}
+
+export interface ImportPrefixConfigRequest {
+  file_path: string;
+  prefix_name_override: string | null;
+  runner_path_override: string | null;
+}
+
+export interface VndbLookupImage {
+  url: string;
+  sexual: number;
+}
+
+export interface VndbLookupResult {
+  id: string;
+  title: string;
+  alttitle: string | null;
+  image: VndbLookupImage | null;
+  description: string | null;
+}

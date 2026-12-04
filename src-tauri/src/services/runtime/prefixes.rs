@@ -548,12 +548,111 @@ async fn install_dxvk_into_prefix(
     Ok(())
 }
 
+pub(crate) fn prefix_creation_step_labels(
+    req: &CreatePrefixRequest,
+    runner_type: RunnerKind,
+    arch: PrefixArch,
+    codec_verbs: &[String],
+    trick_verbs: &[String],
+) -> Vec<&'static str> {
+    let mut steps: Vec<&'static str> = vec!["Initializing prefix (wineboot)"];
+    if !codec_verbs.is_empty() {
+        steps.push("Installing video codecs");
+    }
+    if !trick_verbs.is_empty() {
+        steps.push("Installing winetricks");
+    }
+    if req.link_fonts {
+        steps.push("Symlinking system fonts");
+    }
+    if req.dpi_scaled {
+        steps.push("Applying HiDPI scaling");
+    }
+    if req.wayland_driver {
+        steps.push("Enabling Wayland driver");
+    }
+    if req.install_dxvk && runner_type == RunnerKind::Wine && arch == PrefixArch::Win64 {
+        steps.push("Installing DXVK");
+    }
+    steps
+}
+
 pub async fn create_prefix(
     app_handle: &AppHandle,
     paths: &ResolvedRuntimePaths,
     req: CreatePrefixRequest,
     task_id: &str,
     cancel: CancellationToken,
+) -> Result<PrefixView> {
+    validate_prefix_name(&req.name)?;
+
+    let store = PrefixesStore::new(app_handle)?;
+    if store.get(&req.name)?.is_some() {
+        anyhow::bail!("A prefix named '{}' already exists.", req.name);
+    }
+
+    let runner_path = PathBuf::from(req.runner_path.trim());
+    if !runners::is_runner_valid(&runner_path) {
+        anyhow::bail!("Selected runner path '{}' is invalid or missing.", req.runner_path);
+    }
+
+    let runner_type = detect_runner_kind_from_path(&runner_path);
+    if runner_type == RunnerKind::Proton && !command_available_on_path("umu-run") {
+        anyhow::bail!("'umu-run' was not found on PATH. Install umu-launcher to create Proton prefixes.");
+    }
+
+    let arch = match runner_type {
+        RunnerKind::Proton => PrefixArch::Win64,
+        RunnerKind::Wine => req.arch,
+    };
+
+    let codec_verbs = codecs::normalize_codec_verbs(&req.codecs)?;
+    let trick_verbs = winetricks::parse_winetrick_verbs(&req.winetricks)?;
+    if !trick_verbs.is_empty() && !command_available_on_path("winetricks") {
+        anyhow::bail!("'winetricks' was not found on PATH.");
+    }
+
+    let steps = prefix_creation_step_labels(&req, runner_type, arch, &codec_verbs, &trick_verbs);
+    let emitter = TaskEmitter::new(app_handle, task_id);
+    emitter.started(format!("Creating prefix: {}", req.name), &steps);
+
+    let total_steps = steps.len();
+    let res = provision_prefix_with_emitter(
+        app_handle,
+        paths,
+        req,
+        0,
+        total_steps,
+        &cancel,
+        &emitter,
+    )
+    .await;
+
+    match &res {
+        Ok(_) => {
+            if let Some(last_label) = steps.last() {
+                emitter.progress(total_steps.saturating_sub(1), *last_label, 100, "Complete");
+            }
+            emitter.finished(true, None);
+        }
+        Err(err) => {
+            let msg = format!("{:#}", err);
+            emitter.log("error", &msg);
+            emitter.finished(false, Some(msg));
+        }
+    }
+
+    res
+}
+
+pub(crate) async fn provision_prefix_with_emitter(
+    app_handle: &AppHandle,
+    paths: &ResolvedRuntimePaths,
+    req: CreatePrefixRequest,
+    start_step_idx: usize,
+    total_steps: usize,
+    cancel: &CancellationToken,
+    emitter: &TaskEmitter<'_>,
 ) -> Result<PrefixView> {
     validate_prefix_name(&req.name)?;
 
@@ -593,28 +692,9 @@ pub async fn create_prefix(
         );
     }
 
-    let mut steps: Vec<&str> = vec!["Initializing prefix (wineboot)"];
-    if !codec_verbs.is_empty() {
-        steps.push("Installing video codecs");
-    }
-    if !trick_verbs.is_empty() {
-        steps.push("Installing winetricks");
-    }
-    if req.link_fonts {
-        steps.push("Symlinking system fonts");
-    }
-    if req.dpi_scaled {
-        steps.push("Applying HiDPI scaling");
-    }
-    if req.wayland_driver {
-        steps.push("Enabling Wayland driver");
-    }
-    if req.install_dxvk && runner_type == RunnerKind::Wine && arch == PrefixArch::Win64 {
-        steps.push("Installing DXVK");
-    }
-
-    let emitter = TaskEmitter::new(app_handle, task_id);
-    emitter.started(format!("Creating prefix: {}", req.name), &steps);
+    let steps = prefix_creation_step_labels(&req, runner_type, arch, &codec_verbs, &trick_verbs);
+    let total_steps = total_steps.max(start_step_idx + steps.len()).max(1);
+    let step_pct = |global_idx: usize| -> u8 { ((global_idx * 100) / total_steps).min(99) as u8 };
 
     let mut record = PrefixRecord {
         name: req.name.clone(),
@@ -631,115 +711,106 @@ pub async fn create_prefix(
         updated_at: now_timestamp(),
     };
 
-    let res: Result<PrefixView> = async {
-        let mut step_idx = 0usize;
-        let total_steps = steps.len().max(1);
-        let step_pct = |idx: usize| -> u8 { ((idx * 100) / total_steps).min(99) as u8 };
+    let mut local_idx = 0usize;
 
-        // Step 1: wineboot -u
-        emitter.progress(step_idx, steps[step_idx], step_pct(step_idx), "Running wineboot");
-        emitter.log("info", format!("Initializing prefix at {}...", prefix_dir.display()));
-        tokio::fs::create_dir_all(&prefix_dir).await?;
+    // Step 1: wineboot -u
+    let g_idx = start_step_idx + local_idx;
+    emitter.progress(g_idx, steps[local_idx], step_pct(g_idx), "Running wineboot");
+    emitter.log("info", format!("Initializing prefix at {}...", prefix_dir.display()));
+    tokio::fs::create_dir_all(&prefix_dir).await?;
 
-        let (env, runner_cmd, wine_bin) = build_prefix_env(&record)?;
-        if let Err(err) = run_streaming_command(&runner_cmd[0], &["wineboot", "-u"], &env, &cancel, &emitter).await {
-            if prefix_dir.exists() && !prefix_dir.join("drive_c").exists() {
-                let _ = fs::remove_dir_all(&prefix_dir);
-            }
-            return Err(err);
+    let (env, runner_cmd, wine_bin) = build_prefix_env(&record)?;
+    if let Err(err) =
+        run_streaming_command(&runner_cmd[0], &["wineboot", "-u"], &env, cancel, emitter).await
+    {
+        if prefix_dir.exists() && !prefix_dir.join("drive_c").exists() {
+            let _ = fs::remove_dir_all(&prefix_dir);
         }
+        return Err(err);
+    }
 
+    store.upsert(record.clone())?;
+    local_idx += 1;
+
+    // Optional: codecs
+    if !codec_verbs.is_empty() {
+        let g_idx = start_step_idx + local_idx;
+        emitter.progress(g_idx, steps[local_idx], step_pct(g_idx), codec_verbs.join(", "));
+        let installed = codecs::install_codecs(
+            &prefix_dir,
+            &wine_bin,
+            Path::new(&paths.codecs_cache_dir),
+            &env,
+            &codec_verbs,
+            cancel,
+            emitter,
+        )
+        .await?;
+        record.codecs = installed;
         store.upsert(record.clone())?;
-        step_idx += 1;
-
-        // Optional: codecs
-        if !codec_verbs.is_empty() {
-            emitter.progress(step_idx, steps[step_idx], step_pct(step_idx), codec_verbs.join(", "));
-            let installed = codecs::install_codecs(
-                &prefix_dir,
-                &wine_bin,
-                Path::new(&paths.codecs_cache_dir),
-                &env,
-                &codec_verbs,
-                &cancel,
-                &emitter,
-            )
-            .await?;
-            record.codecs = installed;
-            store.upsert(record.clone())?;
-            step_idx += 1;
-        }
-
-        // Optional: winetricks
-        if !trick_verbs.is_empty() {
-            emitter.progress(step_idx, steps[step_idx], step_pct(step_idx), trick_verbs.join(", "));
-            let installed =
-                winetricks::install_winetricks(&env, &trick_verbs, &cancel, &emitter).await?;
-            record.winetricks = installed;
-            store.upsert(record.clone())?;
-            step_idx += 1;
-        }
-
-        // Optional: font symlinking
-        if req.link_fonts {
-            emitter.progress(step_idx, steps[step_idx], step_pct(step_idx), &paths.font_folder);
-            link_fonts_into_prefix(&paths.font_folder, &prefix_dir, &emitter)?;
-            record.fonts_linked = true;
-            store.upsert(record.clone())?;
-            step_idx += 1;
-        }
-
-        // Optional: HiDPI scaling
-        if req.dpi_scaled {
-            emitter.progress(step_idx, steps[step_idx], step_pct(step_idx), "LogPixels");
-            if apply_dpi_to_prefix(&runner_cmd, &env, false, &cancel, &emitter).await? {
-                record.dpi_scaled = true;
-                store.upsert(record.clone())?;
-            }
-            step_idx += 1;
-        }
-
-        // Optional: Wayland driver
-        if req.wayland_driver {
-            emitter.progress(step_idx, steps[step_idx], step_pct(step_idx), "Graphics=wayland");
-            apply_wayland_driver(&runner_cmd, &env, true, &cancel, &emitter).await?;
-            record.wayland_driver = true;
-            store.upsert(record.clone())?;
-            step_idx += 1;
-        }
-
-        // Optional: DXVK (Wine 64-bit)
-        if req.install_dxvk && runner_type == RunnerKind::Wine && arch == PrefixArch::Win64 {
-            emitter.progress(step_idx, steps[step_idx], step_pct(step_idx), "doitsujin/dxvk");
-            install_dxvk_into_prefix(
-                &prefix_dir,
-                Path::new(&paths.dxvk_cache_dir),
-                &cancel,
-                &emitter,
-            )
-            .await?;
-            record.dxvk_installed = true;
-            store.upsert(record.clone())?;
-        }
-
-        emitter.progress(steps.len() - 1, steps[steps.len() - 1], 100, "Complete");
-        emitter.log("info", format!("Prefix '{}' is ready.", req.name));
-
-        let view = build_prefix_view(record, &HashMap::new());
-        Ok(view)
-    }
-    .await;
-
-    match &res {
-        Ok(_) => emitter.finished(true, None),
-        Err(err) => {
-            let msg = format!("{:#}", err);
-            emitter.log("error", &msg);
-            emitter.finished(false, Some(msg));
-        }
+        local_idx += 1;
     }
 
-    res
+    // Optional: winetricks
+    if !trick_verbs.is_empty() {
+        let g_idx = start_step_idx + local_idx;
+        emitter.progress(g_idx, steps[local_idx], step_pct(g_idx), trick_verbs.join(", "));
+        let installed = winetricks::install_winetricks(&env, &trick_verbs, cancel, emitter).await?;
+        record.winetricks = installed;
+        store.upsert(record.clone())?;
+        local_idx += 1;
+    }
+
+    // Optional: font symlinking
+    if req.link_fonts {
+        let g_idx = start_step_idx + local_idx;
+        emitter.progress(g_idx, steps[local_idx], step_pct(g_idx), &paths.font_folder);
+        link_fonts_into_prefix(&paths.font_folder, &prefix_dir, emitter)?;
+        record.fonts_linked = true;
+        store.upsert(record.clone())?;
+        local_idx += 1;
+    }
+
+    // Optional: HiDPI scaling
+    if req.dpi_scaled {
+        let g_idx = start_step_idx + local_idx;
+        emitter.progress(g_idx, steps[local_idx], step_pct(g_idx), "LogPixels");
+        if apply_dpi_to_prefix(&runner_cmd, &env, false, cancel, emitter).await? {
+            record.dpi_scaled = true;
+            store.upsert(record.clone())?;
+        }
+        local_idx += 1;
+    }
+
+    // Optional: Wayland driver
+    if req.wayland_driver {
+        let g_idx = start_step_idx + local_idx;
+        emitter.progress(g_idx, steps[local_idx], step_pct(g_idx), "Graphics=wayland");
+        apply_wayland_driver(&runner_cmd, &env, true, cancel, emitter).await?;
+        record.wayland_driver = true;
+        store.upsert(record.clone())?;
+        local_idx += 1;
+    }
+
+    // Optional: DXVK (Wine 64-bit)
+    if req.install_dxvk && runner_type == RunnerKind::Wine && arch == PrefixArch::Win64 {
+        let g_idx = start_step_idx + local_idx;
+        emitter.progress(g_idx, steps[local_idx], step_pct(g_idx), "doitsujin/dxvk");
+        install_dxvk_into_prefix(
+            &prefix_dir,
+            Path::new(&paths.dxvk_cache_dir),
+            cancel,
+            emitter,
+        )
+        .await?;
+        record.dxvk_installed = true;
+        store.upsert(record.clone())?;
+    }
+
+    emitter.log("info", format!("Prefix '{}' is ready.", req.name));
+
+    let view = build_prefix_view(record, &HashMap::new());
+    Ok(view)
 }
 
 pub async fn edit_prefix(
