@@ -403,3 +403,31 @@ export interface TexthookerLaunchResult {
   command_line: string;
   attached_target: string | null;
 }
+
+export interface EmulatorConfigEntry {
+  path: string;
+  args: string;
+}
+
+export interface Pc98EmulatorConfig {
+  retroarch_path: string;
+  core_path: string;
+  system_path: string;
+  args: string;
+}
+
+export interface EmulatorsSettings {
+  psx: EmulatorConfigEntry;
+  ps2: EmulatorConfigEntry;
+  ps3: EmulatorConfigEntry;
+  psp: EmulatorConfigEntry;
+  switch: EmulatorConfigEntry;
+  pc98: Pc98EmulatorConfig;
+}
+
+export interface Pc98BiosStatus {
+  resolved_system_dir: string;
+  np2kai_dir: string;
+  found_files: string[];
+  missing_files: string[];
+}

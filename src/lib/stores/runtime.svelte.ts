@@ -4,8 +4,10 @@ import type {
   CodecInfo,
   CreatePrefixRequest,
   EditPrefixRequest,
+  EmulatorsSettings,
   EnvPreset,
   InstalledRunner,
+  Pc98BiosStatus,
   PrefixUtility,
   PrefixView,
   ResolvedRuntimePaths,
@@ -62,6 +64,15 @@ class RuntimeStore {
     auto_launch_delay_secs: 3,
     auto_attach_textractor: true,
   });
+  emulatorsSettings: EmulatorsSettings = $state({
+    psx: { path: '', args: '' },
+    ps2: { path: '', args: '' },
+    ps3: { path: '', args: '' },
+    psp: { path: '', args: '' },
+    switch: { path: '', args: '' },
+    pc98: { retroarch_path: '', core_path: '', system_path: '', args: '' },
+  });
+  pc98BiosStatus: Pc98BiosStatus | null = $state(null);
   dependencies: SystemDependencyStatus | null = $state(null);
   runtimePaths: RuntimePaths = $state({
     wine_runners_dir: '',
@@ -111,10 +122,19 @@ class RuntimeStore {
   #initialized = false;
 
   async init(): Promise<void> {
-    if (this.#initialized || platform() !== 'linux') {
+    if (this.#initialized) {
       return;
     }
     this.#initialized = true;
+
+    await Promise.all([
+      this.refreshEmulatorsSettings(),
+      this.refreshPc98BiosStatus(),
+    ]);
+
+    if (platform() !== 'linux') {
+      return;
+    }
 
     this.#unlisteners = await Promise.all([
       listen<RuntimeTaskStarted>('runtime_task_started', (event) => {
@@ -609,6 +629,36 @@ class RuntimeStore {
       console.error('Failed to launch texthooker:', error);
       toast.error(`Failed to launch texthooker: ${error}`);
       return null;
+    }
+  }
+
+  async refreshEmulatorsSettings(): Promise<void> {
+    try {
+      this.emulatorsSettings = await runtimeService.getEmulatorsSettings();
+    } catch (error) {
+      console.error('Failed to load emulator settings:', error);
+      toast.error(`Failed to load emulator settings: ${error}`);
+    }
+  }
+
+  async saveEmulatorsSettings(next: EmulatorsSettings): Promise<void> {
+    try {
+      await runtimeService.setEmulatorsSettings(next);
+      this.emulatorsSettings = await runtimeService.getEmulatorsSettings();
+      await this.refreshPc98BiosStatus();
+      toast.success('Emulator settings saved');
+    } catch (error) {
+      console.error('Failed to save emulator settings:', error);
+      toast.error(`Failed to save emulator settings: ${error}`);
+      throw error;
+    }
+  }
+
+  async refreshPc98BiosStatus(): Promise<void> {
+    try {
+      this.pc98BiosStatus = await runtimeService.getPc98BiosStatus();
+    } catch (error) {
+      console.error('Failed to inspect PC-98 BIOS status:', error);
     }
   }
 }

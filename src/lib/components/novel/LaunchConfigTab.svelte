@@ -4,6 +4,7 @@
   import { resolve } from '$app/paths';
   import { listen, type UnlistenFn } from '@tauri-apps/api/event';
   import { open } from '@tauri-apps/plugin-dialog';
+  import { platform } from '@tauri-apps/plugin-os';
   import { toast } from 'svelte-sonner';
   import InfoNote from '$lib/components/InfoNote.svelte';
   import PrefixMigrationDialog from '$lib/components/novel/PrefixMigrationDialog.svelte';
@@ -12,6 +13,7 @@
   import { runtimeStore } from '$lib/stores/runtime.svelte';
   import type {
     DetectedRegistryKey,
+    EmulatorPlatform,
     EnvPresetScope,
     GameLaunchConfig,
     GameLaunchLogEvent,
@@ -27,6 +29,58 @@
   };
 
   let { novel, playing, onStopGame }: Props = $props();
+
+  const isLinux = platform() === 'linux';
+
+  const EMULATOR_PLATFORMS: Array<{ value: EmulatorPlatform; label: string }> = [
+    { value: 'psx', label: 'PlayStation (PSX / DuckStation)' },
+    { value: 'ps2', label: 'PlayStation 2 (PS2 / PCSX2)' },
+    { value: 'ps3', label: 'PlayStation 3 (PS3 / RPCS3)' },
+    { value: 'psp', label: 'PlayStation Portable (PSP / PPSSPP)' },
+    { value: 'switch', label: 'Nintendo Switch (Ryujinx / Eden)' },
+    { value: 'pc98', label: 'NEC PC-98 (RetroArch + NP2kai)' },
+  ];
+
+  const PLATFORM_SHORT_LABELS: Record<EmulatorPlatform, string> = {
+    psx: 'PSX',
+    ps2: 'PS2',
+    ps3: 'PS3',
+    psp: 'PSP',
+    switch: 'Switch',
+    pc98: 'PC-98',
+  };
+
+  const PC98_MODELS = ['', 'PC-9801VM', 'PC-9801VX', 'PC-286'];
+  const PC98_BASE_CLOCKS = ['', '1.9968MHz', '2.4576MHz'];
+  const PC98_MULTIPLIERS = [
+    '',
+    '1',
+    '2',
+    '4',
+    '6',
+    '8',
+    '10',
+    '12',
+    '16',
+    '20',
+    '24',
+    '32',
+    '40',
+    '42',
+  ];
+  const PC98_RAMS = ['', '1', '3', '7', '15', '16', '31', '63', '127'];
+  const PC98_SOUND_BOARDS = [
+    '',
+    'PC9801-26K',
+    'PC9801-86',
+    'PC9801-86+26K',
+    'PC9801-118',
+    'Speak Board',
+    'Spark Board',
+    'AMD-98',
+    'None',
+  ];
+  const PC98_GDCS = ['', 'uPD7220', 'uPD7220 + PEGC'];
 
   const COMMON_DLLS = [
     'quartz',
@@ -108,6 +162,15 @@
   let saving = $state(false);
   let testingLaunch = $state(false);
   let testPrefixOverride = $state<string | null>(null);
+  let ps3IdInput = $state<string | null>(null);
+  let savingPs3Id = $state(false);
+
+  const ps3GameIdValue = $derived(
+    ps3IdInput ??
+      (/^[A-Z]{4}\d{5}$/.test(novel.exe_file_path.trim())
+        ? novel.exe_file_path.trim()
+        : ''),
+  );
 
   // Env adding & custom preset state
   let newEnvKey = $state('');
@@ -162,10 +225,38 @@
   );
 
   const showUmuFields = $derived(
-    assignedPrefix?.runner_type === 'proton' ||
-      (draft.target.type !== 'prefix' &&
-        testPrefixObj?.runner_type === 'proton'),
+    isLinux &&
+      draft.target.type !== 'emulator' &&
+      (assignedPrefix?.runner_type === 'proton' ||
+        (draft.target.type !== 'prefix' &&
+          testPrefixObj?.runner_type === 'proton')),
   );
+
+  function isEmulatorConfigured(plat: EmulatorPlatform): boolean {
+    const emu = runtimeStore.emulatorsSettings;
+    if (plat === 'pc98') {
+      return Boolean(
+        emu.pc98.retroarch_path.trim() && emu.pc98.core_path.trim(),
+      );
+    }
+    return Boolean(emu[plat].path.trim());
+  }
+
+  async function applyPs3GameId() {
+    const cleaned = ps3GameIdValue.trim().toUpperCase();
+    if (!/^[A-Z]{4}\d{5}$/.test(cleaned)) {
+      toast.error('PS3 Game ID must match 4 letters + 5 digits (e.g. BLJM60405).');
+      return;
+    }
+    savingPs3Id = true;
+    try {
+      await gamesStore.updateExePath(novel.id, cleaned);
+      ps3IdInput = null;
+      toast.success(`Set game target to RPCS3 Game ID '${cleaned}'`);
+    } finally {
+      savingPs3Id = false;
+    }
+  }
 
   const depAvailable = $derived.by(() => {
     const map: Record<string, boolean> = {};
@@ -263,14 +354,18 @@
     commandPreview = null;
   }
 
-  function switchTargetKind(kind: 'native' | 'prefix') {
+  function switchTargetKind(kind: 'native' | 'prefix' | 'emulator') {
     mutateDraft((cfg) => {
       if (kind === 'native') {
         cfg.target = { type: 'native' };
-      } else {
+      } else if (kind === 'prefix') {
         const fallback =
           assignedPrefixName || runtimeStore.prefixes[0]?.name || '';
         cfg.target = { type: 'prefix', value: fallback };
+      } else {
+        const currentEmu =
+          cfg.target.type === 'emulator' ? cfg.target.value : 'psx';
+        cfg.target = { type: 'emulator', value: currentEmu };
       }
     });
   }
@@ -546,6 +641,11 @@
           <i class="fa-solid fa-layer-group"></i>
           Prefix: {draft.target.value || 'Unselected'}
         </span>
+      {:else if draft.target.type === 'emulator'}
+        <span class="target-badge emulator">
+          <i class="fa-solid fa-gamepad"></i>
+          Emulator: {PLATFORM_SHORT_LABELS[draft.target.value]}
+        </span>
       {:else}
         <span class="target-badge native">
           <i class="fa-solid fa-terminal"></i>
@@ -585,13 +685,14 @@
   <section class="launch-card">
     <div class="card-header">
       <div>
-        <h3>Runtime Target &amp; Quick Prefix Tester</h3>
+        <h3>Runtime Target</h3>
         <p class="card-desc">
-          Choose how this game launches or temporarily test it in any Wine /
-          Proton prefix before saving.
+          {isLinux
+            ? 'Launch natively, inside a Wine/Proton prefix, or via a console/PC-98 emulator.'
+            : 'Launch natively or via a console/PC-98 emulator.'}
         </p>
       </div>
-      {#if runtimeStore.prefixes.length === 0}
+      {#if isLinux && runtimeStore.prefixes.length === 0 && draft.target.type === 'prefix'}
         <button
           type="button"
           class="btn secondary"
@@ -613,18 +714,29 @@
         <i class="fa-solid fa-desktop"></i>
         Native
       </button>
+      {#if isLinux}
+        <button
+          type="button"
+          class="segment-btn"
+          class:active={draft.target.type === 'prefix'}
+          onclick={() => switchTargetKind('prefix')}
+        >
+          <i class="fa-solid fa-layer-group"></i>
+          Wine / Proton Prefix
+        </button>
+      {/if}
       <button
         type="button"
         class="segment-btn"
-        class:active={draft.target.type === 'prefix'}
-        onclick={() => switchTargetKind('prefix')}
+        class:active={draft.target.type === 'emulator'}
+        onclick={() => switchTargetKind('emulator')}
       >
-        <i class="fa-solid fa-layer-group"></i>
-        Wine / Proton Prefix
+        <i class="fa-solid fa-gamepad"></i>
+        Emulator
       </button>
     </div>
 
-    {#if draft.target.type === 'prefix'}
+    {#if isLinux && draft.target.type === 'prefix'}
       {#if runtimeStore.prefixes.length === 0}
         <InfoNote>
           No Wine or Proton prefixes exist yet. Visit the Runtime page to download a runner and create a prefix.
@@ -670,194 +782,407 @@
           {/if}
         </div>
       {/if}
-    {/if}
-
-    <!-- Test in Prefix Sub-Panel -->
-    <div class="subpanel">
-      <div class="subpanel-head">
-        <span class="subpanel-title">
-          <i class="fa-solid fa-flask"></i>
-          Test in Any Prefix
-        </span>
-        <span class="subpanel-hint">
-          Launches with your current draft env &amp; Gamescope settings without
-          overwriting saved config
-        </span>
-      </div>
-
-      {#if runtimeStore.prefixes.length === 0}
-        <p class="muted-empty">Create at least one prefix in Runtime to test.</p>
-      {:else}
-        <div class="test-row">
-          <select
-            aria-label="Test prefix"
-            value={testPrefixName}
-            onchange={(e) => (testPrefixOverride = e.currentTarget.value)}
-          >
-            {#each runtimeStore.prefixes as p (p.name)}
-              <option value={p.name}>
-                {p.name} — {p.runner_name} ({p.runner_type === 'proton'
-                  ? 'Proton'
-                  : 'Wine'})
-              </option>
-            {/each}
-          </select>
-
-          {#if playing}
-            <button
-              type="button"
-              class="btn danger"
-              onclick={onStopGame}
+    {:else if draft.target.type === 'emulator'}
+      {@const selectedPlatform = draft.target.value}
+      {@const configured = isEmulatorConfigured(selectedPlatform)}
+      <div class="emu-config-panel">
+        <div class="field-row">
+          <label for="emu-platform-select">Emulator Platform</label>
+          <div class="inline-field">
+            <select
+              id="emu-platform-select"
+              value={selectedPlatform}
+              onchange={(e) => {
+                const plat = e.currentTarget.value as EmulatorPlatform;
+                mutateDraft((cfg) => {
+                  cfg.target = { type: 'emulator', value: plat };
+                });
+              }}
             >
-              <i class="fa-solid fa-stop"></i>
-              Stop
-            </button>
-          {:else}
-            <button
-              type="button"
-              class="btn primary"
-              onclick={testInSelectedPrefix}
-              disabled={testingLaunch || !testPrefixName}
-            >
-              <i
-                class={testingLaunch
-                  ? 'fa-solid fa-spinner fa-spin'
-                  : 'fa-solid fa-play'}
-              ></i>
-              Test Launch
-            </button>
-          {/if}
-
-          <button
-            type="button"
-            class="btn secondary"
-            onclick={assignTestPrefixToGame}
-            disabled={!testPrefixName || testPrefixName === assignedPrefixName}
-          >
-            Use This Prefix
-          </button>
-
-          {#if runtimeStore.prefixes.length >= 2}
+              {#each EMULATOR_PLATFORMS as item (item.value)}
+                <option value={item.value}>{item.label}</option>
+              {/each}
+            </select>
+            {#if configured}
+              <span class="ok-pill">Configured</span>
+            {:else}
+              <span class="warn-pill">Not configured</span>
+            {/if}
             <button
               type="button"
               class="btn secondary"
-              onclick={() =>
-                openMigrationModal(assignedPrefixName, testPrefixName)}
+              onclick={() => goto(resolve('/runtime'))}
             >
-              <i class="fa-solid fa-clone"></i>
-              Copy Savedata &amp; Registry...
+              Configure Emulators
             </button>
-          {/if}
+          </div>
         </div>
-      {/if}
-    </div>
+
+        {#if selectedPlatform === 'ps3'}
+          <div class="subpanel">
+            <div class="subpanel-head">
+              <span class="subpanel-title">
+                <i class="fa-solid fa-hashtag"></i>
+                PS3 (RPCS3) Game ID Target
+              </span>
+              <span class="subpanel-hint">
+                Enter a 9-character Game ID (e.g. BLJM60405) to launch installed
+                PKG titles via <code>%RPCS3_GAMEID%</code>, or point Executable
+                Path to <code>EBOOT.BIN</code>.
+              </span>
+            </div>
+            <div class="inline-field">
+              <input
+                type="text"
+                class="mono-input"
+                placeholder="BLJM60405"
+                maxlength={9}
+                value={ps3GameIdValue}
+                oninput={(e) => (ps3IdInput = e.currentTarget.value)}
+              />
+              <button
+                type="button"
+                class="btn secondary"
+                disabled={savingPs3Id || !ps3GameIdValue.trim()}
+                onclick={applyPs3GameId}
+              >
+                {savingPs3Id ? 'Saving...' : 'Set as Game Target'}
+              </button>
+            </div>
+          </div>
+        {:else if selectedPlatform === 'pc98'}
+          <div class="subpanel">
+            <div class="subpanel-head">
+              <span class="subpanel-title">
+                <i class="fa-solid fa-microchip"></i>
+                PC-98 NP2kai Hardware Overrides
+              </span>
+              <span class="subpanel-hint">
+                Per-game <code>retroarch-core-options.cfg</code> overrides for this
+                title.
+              </span>
+            </div>
+
+            {#if runtimeStore.pc98BiosStatus && runtimeStore.pc98BiosStatus.missing_files.length > 0}
+              <span class="warn-line">
+                <i class="fa-solid fa-triangle-exclamation"></i>
+                Missing NP2kai BIOS/font files ({runtimeStore.pc98BiosStatus.missing_files.join(
+                  ', ',
+                )}) in {runtimeStore.pc98BiosStatus.np2kai_dir}
+              </span>
+            {/if}
+
+            <div class="pc98-grid">
+              <div class="field-row">
+                <label for="pc98-model">PC-98 Model</label>
+                <select
+                  id="pc98-model"
+                  value={draft.pc98.model}
+                  onchange={(e) => {
+                    const v = e.currentTarget.value;
+                    mutateDraft((cfg) => {
+                      cfg.pc98.model = v;
+                    });
+                  }}
+                >
+                  {#each PC98_MODELS as opt (opt)}
+                    <option value={opt}>{opt || 'Core Default'}</option>
+                  {/each}
+                </select>
+              </div>
+
+              <div class="field-row">
+                <label for="pc98-clk">Base Clock</label>
+                <select
+                  id="pc98-clk"
+                  value={draft.pc98.base_clock}
+                  onchange={(e) => {
+                    const v = e.currentTarget.value;
+                    mutateDraft((cfg) => {
+                      cfg.pc98.base_clock = v;
+                    });
+                  }}
+                >
+                  {#each PC98_BASE_CLOCKS as opt (opt)}
+                    <option value={opt}>{opt || 'Core Default'}</option>
+                  {/each}
+                </select>
+              </div>
+
+              <div class="field-row">
+                <label for="pc98-mult">CPU Multiplier</label>
+                <select
+                  id="pc98-mult"
+                  value={draft.pc98.cpu_multiplier}
+                  onchange={(e) => {
+                    const v = e.currentTarget.value;
+                    mutateDraft((cfg) => {
+                      cfg.pc98.cpu_multiplier = v;
+                    });
+                  }}
+                >
+                  {#each PC98_MULTIPLIERS as opt (opt)}
+                    <option value={opt}>{opt ? `${opt}x` : 'Core Default'}</option>
+                  {/each}
+                </select>
+              </div>
+
+              <div class="field-row">
+                <label for="pc98-ram">RAM Size (MB)</label>
+                <select
+                  id="pc98-ram"
+                  value={draft.pc98.ram_size}
+                  onchange={(e) => {
+                    const v = e.currentTarget.value;
+                    mutateDraft((cfg) => {
+                      cfg.pc98.ram_size = v;
+                    });
+                  }}
+                >
+                  {#each PC98_RAMS as opt (opt)}
+                    <option value={opt}>{opt ? `${opt} MB` : 'Core Default'}</option>
+                  {/each}
+                </select>
+              </div>
+
+              <div class="field-row">
+                <label for="pc98-sound">Sound Board</label>
+                <select
+                  id="pc98-sound"
+                  value={draft.pc98.sound_board}
+                  onchange={(e) => {
+                    const v = e.currentTarget.value;
+                    mutateDraft((cfg) => {
+                      cfg.pc98.sound_board = v;
+                    });
+                  }}
+                >
+                  {#each PC98_SOUND_BOARDS as opt (opt)}
+                    <option value={opt}>{opt || 'Core Default'}</option>
+                  {/each}
+                </select>
+              </div>
+
+              <div class="field-row">
+                <label for="pc98-gdc">GDC</label>
+                <select
+                  id="pc98-gdc"
+                  value={draft.pc98.gdc}
+                  onchange={(e) => {
+                    const v = e.currentTarget.value;
+                    mutateDraft((cfg) => {
+                      cfg.pc98.gdc = v;
+                    });
+                  }}
+                >
+                  {#each PC98_GDCS as opt (opt)}
+                    <option value={opt}>{opt || 'Core Default'}</option>
+                  {/each}
+                </select>
+              </div>
+            </div>
+          </div>
+        {/if}
+      </div>
+    {/if}
+
+    <!-- Test in Prefix Sub-Panel (Linux Wine/Proton only) -->
+    {#if isLinux && draft.target.type !== 'emulator'}
+      <div class="subpanel">
+        <div class="subpanel-head">
+          <span class="subpanel-title">
+            <i class="fa-solid fa-flask"></i>
+            Test in Any Prefix
+          </span>
+          <span class="subpanel-hint">
+            Launches with your current draft env &amp; Gamescope settings without
+            overwriting saved config
+          </span>
+        </div>
+
+        {#if runtimeStore.prefixes.length === 0}
+          <p class="muted-empty">Create at least one prefix in Runtime to test.</p>
+        {:else}
+          <div class="test-row">
+            <select
+              aria-label="Test prefix"
+              value={testPrefixName}
+              onchange={(e) => (testPrefixOverride = e.currentTarget.value)}
+            >
+              {#each runtimeStore.prefixes as p (p.name)}
+                <option value={p.name}>
+                  {p.name} — {p.runner_name} ({p.runner_type === 'proton'
+                    ? 'Proton'
+                    : 'Wine'})
+                </option>
+              {/each}
+            </select>
+
+            {#if playing}
+              <button
+                type="button"
+                class="btn danger"
+                onclick={onStopGame}
+              >
+                <i class="fa-solid fa-stop"></i>
+                Stop
+              </button>
+            {:else}
+              <button
+                type="button"
+                class="btn primary"
+                onclick={testInSelectedPrefix}
+                disabled={testingLaunch || !testPrefixName}
+              >
+                <i
+                  class={testingLaunch
+                    ? 'fa-solid fa-spinner fa-spin'
+                    : 'fa-solid fa-play'}
+                ></i>
+                Test Launch
+              </button>
+            {/if}
+
+            <button
+              type="button"
+              class="btn secondary"
+              onclick={assignTestPrefixToGame}
+              disabled={!testPrefixName || testPrefixName === assignedPrefixName}
+            >
+              Use This Prefix
+            </button>
+
+            {#if runtimeStore.prefixes.length >= 2}
+              <button
+                type="button"
+                class="btn secondary"
+                onclick={() =>
+                  openMigrationModal(assignedPrefixName, testPrefixName)}
+              >
+                <i class="fa-solid fa-clone"></i>
+                Copy Savedata &amp; Registry...
+              </button>
+            {/if}
+          </div>
+        {/if}
+      </div>
+    {/if}
   </section>
 
-  <!-- Card 2: VN Environment Variables & DLL Overrides -->
+  <!-- Card 2: Environment Variables & DLL Overrides -->
   <section class="launch-card">
     <div class="card-header">
       <div>
-        <h3>VN Environment Variables &amp; DLL Overrides</h3>
+        <h3>
+          {isLinux && draft.target.type !== 'emulator'
+            ? 'VN Environment Variables & DLL Overrides'
+            : 'Environment Variables'}
+        </h3>
         <p class="card-desc">
-          Toggle visual novel compatibility presets, add custom variables, or
-          configure <code>WINEDLLOVERRIDES</code>.
+          {isLinux && draft.target.type !== 'emulator'
+            ? 'Toggle visual novel compatibility presets, add custom variables, or configure WINEDLLOVERRIDES.'
+            : 'Add custom environment variables passed to this game or emulator.'}
         </p>
       </div>
-      <div class="header-actions">
-        <button
-          type="button"
-          class="btn secondary"
-          onclick={applyVnDefaults}
-        >
-          <i class="fa-solid fa-wand-magic-sparkles"></i>
-          Apply VN Defaults
-        </button>
-        <button
-          type="button"
-          class="btn secondary"
-          onclick={() => (customPresetOpen = !customPresetOpen)}
-        >
-          <i class="fa-solid fa-plus"></i>
-          Custom Preset
-        </button>
-      </div>
-    </div>
-
-    {#if customPresetOpen}
-      <div class="inline-form-box">
-        <div class="preset-form-grid">
-          <input
-            type="text"
-            placeholder="KEY (e.g. DXVK_ASYNC)"
-            bind:value={customPresetKey}
-          />
-          <input
-            type="text"
-            placeholder="Value (e.g. 1)"
-            bind:value={customPresetValue}
-          />
-          <select bind:value={customPresetScope}>
-            <option value="both">Both</option>
-            <option value="proton">Proton</option>
-            <option value="wine">Wine</option>
-          </select>
-        </div>
-        <div class="preset-form-bottom">
-          <input
-            type="text"
-            placeholder="Description (optional)"
-            bind:value={customPresetDesc}
-          />
+      {#if isLinux && draft.target.type !== 'emulator'}
+        <div class="header-actions">
           <button
             type="button"
-            class="btn primary"
-            onclick={saveCustomPreset}
-            disabled={savingPreset}
+            class="btn secondary"
+            onclick={applyVnDefaults}
           >
-            Save Preset
+            <i class="fa-solid fa-wand-magic-sparkles"></i>
+            Apply VN Defaults
           </button>
           <button
             type="button"
             class="btn secondary"
-            onclick={() => (customPresetOpen = false)}
+            onclick={() => (customPresetOpen = !customPresetOpen)}
           >
-            Cancel
+            <i class="fa-solid fa-plus"></i>
+            Custom Preset
           </button>
         </div>
-      </div>
-    {/if}
+      {/if}
+    </div>
 
-    <div class="presets-chips">
-      {#each runtimeStore.envPresets as preset (preset.key)}
-        {@const active = Object.prototype.hasOwnProperty.call(
-          draft.env_vars,
-          preset.key,
-        )}
-        <div class="preset-chip-wrap" class:active>
-          <button
-            type="button"
-            class="preset-chip"
-            class:active
-            title={`${preset.key}=${preset.value} — ${preset.description}`}
-            onclick={() => togglePresetEnv(preset.key, preset.value)}
-          >
-            <span class="chip-key">{preset.key}={preset.value}</span>
-            <span class="scope-tag">{preset.scope}</span>
-          </button>
-          {#if !preset.builtin}
+    {#if isLinux && draft.target.type !== 'emulator'}
+      {#if customPresetOpen}
+        <div class="inline-form-box">
+          <div class="preset-form-grid">
+            <input
+              type="text"
+              placeholder="KEY (e.g. DXVK_ASYNC)"
+              bind:value={customPresetKey}
+            />
+            <input
+              type="text"
+              placeholder="Value (e.g. 1)"
+              bind:value={customPresetValue}
+            />
+            <select bind:value={customPresetScope}>
+              <option value="both">Both</option>
+              <option value="proton">Proton</option>
+              <option value="wine">Wine</option>
+            </select>
+          </div>
+          <div class="preset-form-bottom">
+            <input
+              type="text"
+              placeholder="Description (optional)"
+              bind:value={customPresetDesc}
+            />
             <button
               type="button"
-              class="chip-delete"
-              title="Delete custom preset"
-              onclick={() => runtimeStore.deleteCustomEnvPreset(preset.key)}
-              aria-label={`Delete custom preset ${preset.key}`}
+              class="btn primary"
+              onclick={saveCustomPreset}
+              disabled={savingPreset}
             >
-              <i class="fa-solid fa-xmark"></i>
+              Save Preset
             </button>
-          {/if}
+            <button
+              type="button"
+              class="btn secondary"
+              onclick={() => (customPresetOpen = false)}
+            >
+              Cancel
+            </button>
+          </div>
         </div>
-      {/each}
-    </div>
+      {/if}
+
+      <div class="presets-chips">
+        {#each runtimeStore.envPresets as preset (preset.key)}
+          {@const active = Object.prototype.hasOwnProperty.call(
+            draft.env_vars,
+            preset.key,
+          )}
+          <div class="preset-chip-wrap" class:active>
+            <button
+              type="button"
+              class="preset-chip"
+              class:active
+              title={`${preset.key}=${preset.value} — ${preset.description}`}
+              onclick={() => togglePresetEnv(preset.key, preset.value)}
+            >
+              <span class="chip-key">{preset.key}={preset.value}</span>
+              <span class="scope-tag">{preset.scope}</span>
+            </button>
+            {#if !preset.builtin}
+              <button
+                type="button"
+                class="chip-delete"
+                title="Delete custom preset"
+                onclick={() => runtimeStore.deleteCustomEnvPreset(preset.key)}
+                aria-label={`Delete custom preset ${preset.key}`}
+              >
+                <i class="fa-solid fa-xmark"></i>
+              </button>
+            {/if}
+          </div>
+        {/each}
+      </div>
+    {/if}
 
     <div class="kv-section">
       <h4>Active Environment Variables</h4>
@@ -909,67 +1234,69 @@
       </div>
     </div>
 
-    <div class="kv-section dll-section">
-      <h4>DLL Overrides (WINEDLLOVERRIDES)</h4>
-      <div class="quick-dlls">
-        {#each COMMON_DLLS as dll (dll)}
-          {@const active = Object.prototype.hasOwnProperty.call(
-            draft.dll_overrides,
-            dll,
-          )}
-          <button
-            type="button"
-            class="dll-chip"
-            class:active
-            onclick={() => toggleQuickDll(dll)}
-          >
-            {dll}
-          </button>
-        {/each}
-      </div>
-
-      {#if dllEntries.length > 0}
-        <div class="kv-list">
-          {#each dllEntries as [dll, mode] (dll)}
-            <div class="kv-row dll">
-              <span class="dll-name">{dll}</span>
-              <select
-                value={mode}
-                onchange={(e) => updateDllMode(dll, e.currentTarget.value)}
-              >
-                {#each DLL_MODES as opt (opt.value)}
-                  <option value={opt.value}>{opt.label}</option>
-                {/each}
-              </select>
-              <button
-                type="button"
-                class="icon-danger"
-                onclick={() => removeDll(dll)}
-                aria-label={`Remove DLL override ${dll}`}
-              >
-                <i class="fa-solid fa-trash"></i>
-              </button>
-            </div>
+    {#if isLinux && draft.target.type !== 'emulator'}
+      <div class="kv-section dll-section">
+        <h4>DLL Overrides (WINEDLLOVERRIDES)</h4>
+        <div class="quick-dlls">
+          {#each COMMON_DLLS as dll (dll)}
+            {@const active = Object.prototype.hasOwnProperty.call(
+              draft.dll_overrides,
+              dll,
+            )}
+            <button
+              type="button"
+              class="dll-chip"
+              class:active
+              onclick={() => toggleQuickDll(dll)}
+            >
+              {dll}
+            </button>
           {/each}
         </div>
-      {/if}
 
-      <div class="kv-add-row">
-        <input
-          type="text"
-          placeholder="DLL name (e.g. mfreadwrite)"
-          bind:value={newDllName}
-        />
-        <select bind:value={newDllMode}>
-          {#each DLL_MODES as opt (opt.value)}
-            <option value={opt.value}>{opt.label}</option>
-          {/each}
-        </select>
-        <button type="button" class="btn secondary" onclick={addDllOverride}>
-          Add Override
-        </button>
+        {#if dllEntries.length > 0}
+          <div class="kv-list">
+            {#each dllEntries as [dll, mode] (dll)}
+              <div class="kv-row dll">
+                <span class="dll-name">{dll}</span>
+                <select
+                  value={mode}
+                  onchange={(e) => updateDllMode(dll, e.currentTarget.value)}
+                >
+                  {#each DLL_MODES as opt (opt.value)}
+                    <option value={opt.value}>{opt.label}</option>
+                  {/each}
+                </select>
+                <button
+                  type="button"
+                  class="icon-danger"
+                  onclick={() => removeDll(dll)}
+                  aria-label={`Remove DLL override ${dll}`}
+                >
+                  <i class="fa-solid fa-trash"></i>
+                </button>
+              </div>
+            {/each}
+          </div>
+        {/if}
+
+        <div class="kv-add-row">
+          <input
+            type="text"
+            placeholder="DLL name (e.g. mfreadwrite)"
+            bind:value={newDllName}
+          />
+          <select bind:value={newDllMode}>
+            {#each DLL_MODES as opt (opt.value)}
+              <option value={opt.value}>{opt.label}</option>
+            {/each}
+          </select>
+          <button type="button" class="btn secondary" onclick={addDllOverride}>
+            Add Override
+          </button>
+        </div>
       </div>
-    </div>
+    {/if}
   </section>
 
   <!-- Card 3: Wrappers, Arguments & Scripts -->
@@ -978,66 +1305,69 @@
       <div>
         <h3>Wrappers, Arguments &amp; Scripts</h3>
         <p class="card-desc">
-          Configure Gamescope scaling, network sandboxing, UMU metadata, and
-          pre/post launch scripts.
+          {isLinux
+            ? 'Configure Gamescope scaling, network sandboxing, launch arguments, and pre/post launch scripts.'
+            : 'Configure launch arguments and pre/post launch scripts.'}
         </p>
       </div>
     </div>
 
-    <div class="toggle-block">
-      <label class="switch-row">
-        <input
-          type="checkbox"
-          checked={draft.gamescope.enabled}
-          onchange={(e) => {
-            const checked = e.currentTarget.checked;
-            mutateDraft((cfg) => {
-              cfg.gamescope.enabled = checked;
-            });
-          }}
-        />
-        <span>Wrap with Gamescope</span>
-        {#if depAvailable['gamescope'] === false}
-          <span class="warn-pill">gamescope missing on PATH</span>
-        {/if}
-      </label>
+    {#if isLinux}
+      <div class="toggle-block">
+        <label class="switch-row">
+          <input
+            type="checkbox"
+            checked={draft.gamescope.enabled}
+            onchange={(e) => {
+              const checked = e.currentTarget.checked;
+              mutateDraft((cfg) => {
+                cfg.gamescope.enabled = checked;
+              });
+            }}
+          />
+          <span>Wrap with Gamescope</span>
+          {#if depAvailable['gamescope'] === false}
+            <span class="warn-pill">gamescope missing on PATH</span>
+          {/if}
+        </label>
 
-      {#if draft.gamescope.enabled}
-        <input
-          type="text"
-          class="mono-input"
-          value={draft.gamescope.parameters}
-          placeholder={runtimeStore.gamescopeDefaultParams
-            ? `Using global default: ${runtimeStore.gamescopeDefaultParams}`
-            : '-W 1920 -H 1080 -f --force-grab-cursor'}
-          oninput={(e) => {
-            const val = e.currentTarget.value;
-            mutateDraft((cfg) => {
-              cfg.gamescope.parameters = val;
-            });
-          }}
-        />
-      {/if}
-    </div>
-
-    <div class="toggle-block">
-      <label class="switch-row">
-        <input
-          type="checkbox"
-          checked={draft.disable_network}
-          onchange={(e) => {
-            const checked = e.currentTarget.checked;
-            mutateDraft((cfg) => {
-              cfg.disable_network = checked;
-            });
-          }}
-        />
-        <span>Disable Network Access (firejail --net=none)</span>
-        {#if depAvailable['firejail'] === false}
-          <span class="warn-pill">firejail missing on PATH</span>
+        {#if draft.gamescope.enabled}
+          <input
+            type="text"
+            class="mono-input"
+            value={draft.gamescope.parameters}
+            placeholder={runtimeStore.gamescopeDefaultParams
+              ? `Using global default: ${runtimeStore.gamescopeDefaultParams}`
+              : '-W 1920 -H 1080 -f --force-grab-cursor'}
+            oninput={(e) => {
+              const val = e.currentTarget.value;
+              mutateDraft((cfg) => {
+                cfg.gamescope.parameters = val;
+              });
+            }}
+          />
         {/if}
-      </label>
-    </div>
+      </div>
+
+      <div class="toggle-block">
+        <label class="switch-row">
+          <input
+            type="checkbox"
+            checked={draft.disable_network}
+            onchange={(e) => {
+              const checked = e.currentTarget.checked;
+              mutateDraft((cfg) => {
+                cfg.disable_network = checked;
+              });
+            }}
+          />
+          <span>Disable Network Access (firejail --net=none)</span>
+          {#if depAvailable['firejail'] === false}
+            <span class="warn-pill">firejail missing on PATH</span>
+          {/if}
+        </label>
+      </div>
+    {/if}
 
     {#if showUmuFields}
       <div class="two-col">
@@ -1175,136 +1505,142 @@
       </div>
     </div>
 
-    <div class="field-row">
-      <label for="texthooker-override-input">
-        Texthooker Override (runs inside this game's Wine/Proton prefix)
-      </label>
-      <div class="inline-field">
-        <input
-          id="texthooker-override-input"
-          type="text"
-          class="mono-input"
-          placeholder={runtimeStore.texthookerSettings.path ||
-            'Use global texthooker setting'}
-          value={draft.texthooker_override ?? ''}
-          oninput={(e) => {
-            const val = e.currentTarget.value;
-            mutateDraft((cfg) => {
-              cfg.texthooker_override = val.trim() ? val : null;
-            });
-          }}
-        />
-        <button
-          type="button"
-          class="btn secondary"
-          onclick={browseTexthookerOverride}
-        >
-          Browse
-        </button>
-        {#if draft.texthooker_override}
+    {#if isLinux && draft.target.type !== 'emulator'}
+      <div class="field-row">
+        <label for="texthooker-override-input">
+          Texthooker Override (runs inside this game's Wine/Proton prefix)
+        </label>
+        <div class="inline-field">
+          <input
+            id="texthooker-override-input"
+            type="text"
+            class="mono-input"
+            placeholder={runtimeStore.texthookerSettings.path ||
+              'Use global texthooker setting'}
+            value={draft.texthooker_override ?? ''}
+            oninput={(e) => {
+              const val = e.currentTarget.value;
+              mutateDraft((cfg) => {
+                cfg.texthooker_override = val.trim() ? val : null;
+              });
+            }}
+          />
+          <button
+            type="button"
+            class="btn secondary"
+            onclick={browseTexthookerOverride}
+          >
+            Browse
+          </button>
+          {#if draft.texthooker_override}
+            <button
+              type="button"
+              class="btn secondary"
+              onclick={() =>
+                mutateDraft((cfg) => {
+                  cfg.texthooker_override = null;
+                })}
+            >
+              Clear
+            </button>
+          {/if}
+          <button
+            type="button"
+            class="btn secondary"
+            disabled={!(assignedPrefixName || testPrefixName) ||
+              !(
+                draft.texthooker_override || runtimeStore.texthookerSettings.path
+              )}
+            onclick={() =>
+              runtimeStore.launchTexthooker(
+                novel.id,
+                assignedPrefixName || testPrefixName || null,
+              )}
+          >
+            <i class="fa-solid fa-language"></i>
+            Launch Texthooker
+          </button>
+        </div>
+      </div>
+    {/if}
+  </section>
+
+  <!-- Card 4: Registry Key & Prefix Migration (Linux Wine/Proton only) -->
+  {#if isLinux && draft.target.type !== 'emulator'}
+    <section class="launch-card">
+      <div class="card-header">
+        <div>
+          <h3>Registry Key &amp; Prefix Migration</h3>
+          <p class="card-desc">
+            Detect or record this VN's Windows registry subtree so you can migrate
+            settings &amp; savedata between Wine/Proton prefixes.
+          </p>
+        </div>
+        {#if runtimeStore.prefixes.length >= 2}
           <button
             type="button"
             class="btn secondary"
             onclick={() =>
-              mutateDraft((cfg) => {
-                cfg.texthooker_override = null;
-              })}
+              openMigrationModal(assignedPrefixName, testPrefixName)}
           >
-            Clear
+            <i class="fa-solid fa-clone"></i>
+            Copy Savedata &amp; Registry...
           </button>
         {/if}
-        <button
-          type="button"
-          class="btn secondary"
-          disabled={!(assignedPrefixName || testPrefixName) ||
-            !(draft.texthooker_override || runtimeStore.texthookerSettings.path)}
-          onclick={() =>
-            runtimeStore.launchTexthooker(
-              novel.id,
-              assignedPrefixName || testPrefixName || null,
-            )}
-        >
-          <i class="fa-solid fa-language"></i>
-          Launch Texthooker
-        </button>
       </div>
-    </div>
-  </section>
 
-  <!-- Card 4: Registry Key & Prefix Migration -->
-  <section class="launch-card">
-    <div class="card-header">
-      <div>
-        <h3>Registry Key &amp; Prefix Migration</h3>
-        <p class="card-desc">
-          Detect or record this VN's Windows registry subtree so you can migrate
-          settings &amp; savedata between Wine/Proton prefixes.
-        </p>
-      </div>
-      {#if runtimeStore.prefixes.length >= 2}
-        <button
-          type="button"
-          class="btn secondary"
-          onclick={() =>
-            openMigrationModal(assignedPrefixName, testPrefixName)}
-        >
-          <i class="fa-solid fa-clone"></i>
-          Copy Savedata &amp; Registry...
-        </button>
-      {/if}
-    </div>
-
-    <div class="field-row">
-      <label for="registry-key-input">Game Registry Key</label>
-      <div class="inline-field">
-        <input
-          id="registry-key-input"
-          type="text"
-          class="mono-input"
-          placeholder="HKCU\\Software\\Vendor\\Game"
-          value={draft.registry_key}
-          oninput={(e) => {
-            const val = e.currentTarget.value;
-            mutateDraft((cfg) => {
-              cfg.registry_key = val;
-            });
-          }}
-        />
-        <button
-          type="button"
-          class="btn secondary"
-          onclick={autoDetectRegistry}
-          disabled={detectingRegistry}
-        >
-          <i
-            class={detectingRegistry
-              ? 'fa-solid fa-spinner fa-spin'
-              : 'fa-solid fa-wand-magic-sparkles'}
-          ></i>
-          {detectingRegistry ? 'Scanning...' : 'Auto-Detect'}
-        </button>
-      </div>
-    </div>
-
-    {#if detectedKeys.length > 0}
-      <div class="detected-grid">
-        {#each detectedKeys as item (item.key_path)}
+      <div class="field-row">
+        <label for="registry-key-input">Game Registry Key</label>
+        <div class="inline-field">
+          <input
+            id="registry-key-input"
+            type="text"
+            class="mono-input"
+            placeholder="HKCU\\Software\\Vendor\\Game"
+            value={draft.registry_key}
+            oninput={(e) => {
+              const val = e.currentTarget.value;
+              mutateDraft((cfg) => {
+                cfg.registry_key = val;
+              });
+            }}
+          />
           <button
             type="button"
-            class="detected-card"
-            class:active={draft.registry_key === item.key_path}
-            onclick={() =>
-              mutateDraft((cfg) => {
-                cfg.registry_key = item.key_path;
-              })}
+            class="btn secondary"
+            onclick={autoDetectRegistry}
+            disabled={detectingRegistry}
           >
-            <span class="det-key">{item.key_path}</span>
-            <span class="det-meta">{item.score} pts · {item.reason}</span>
+            <i
+              class={detectingRegistry
+                ? 'fa-solid fa-spinner fa-spin'
+                : 'fa-solid fa-wand-magic-sparkles'}
+            ></i>
+            {detectingRegistry ? 'Scanning...' : 'Auto-Detect'}
           </button>
-        {/each}
+        </div>
       </div>
-    {/if}
-  </section>
+
+      {#if detectedKeys.length > 0}
+        <div class="detected-grid">
+          {#each detectedKeys as item (item.key_path)}
+            <button
+              type="button"
+              class="detected-card"
+              class:active={draft.registry_key === item.key_path}
+              onclick={() =>
+                mutateDraft((cfg) => {
+                  cfg.registry_key = item.key_path;
+                })}
+            >
+              <span class="det-key">{item.key_path}</span>
+              <span class="det-meta">{item.score} pts · {item.reason}</span>
+            </button>
+          {/each}
+        </div>
+      {/if}
+    </section>
+  {/if}
 
   <!-- Card 5: Command Preview & Live Launch Log -->
   <section class="launch-card">
@@ -1312,8 +1648,8 @@
       <div>
         <h3>Command Preview &amp; Live Launch Log</h3>
         <p class="card-desc">
-          Inspect the exact argv and environment before starting, or tail live
-          Wine / Proton / UMU output.
+          Inspect the resolved command line and environment before launching, or
+          tail live process output.
         </p>
       </div>
       <div class="header-actions">
@@ -1392,8 +1728,8 @@
     <div class="log-console" bind:this={logViewportEl}>
       {#if launchLogs.length === 0}
         <div class="log-empty">
-          No launch logs recorded yet for this game. Start or Test Launch to
-          capture Wine/Proton output.
+          No launch logs recorded yet for this game. Start the game to capture
+          output.
         </div>
       {:else}
         {#each launchLogs as entry, idx (`${entry.timestamp}-${idx}`)}
@@ -1408,15 +1744,17 @@
   </section>
 </div>
 
-<PrefixMigrationDialog
-  bind:isOpen={migrationOpen}
-  {novel}
-  initialSourcePrefix={migrationInitialSource}
-  initialTargetPrefix={migrationInitialTarget}
-  onMigrated={() => {
-    draftByGame = null;
-  }}
-/>
+{#if isLinux}
+  <PrefixMigrationDialog
+    bind:isOpen={migrationOpen}
+    {novel}
+    initialSourcePrefix={migrationInitialSource}
+    initialTargetPrefix={migrationInitialTarget}
+    onMigrated={() => {
+      draftByGame = null;
+    }}
+  />
+{/if}
 
 <style>
   .launch-tab {
@@ -2035,8 +2373,46 @@
     color: #fff;
   }
 
+  .target-badge.emulator {
+    background: color-mix(in srgb, var(--secondary) 18%, transparent);
+    color: var(--secondary);
+    border: 1px solid color-mix(in srgb, var(--secondary) 40%, transparent);
+  }
+
+  .emu-config-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 0.9rem;
+  }
+
+  .pc98-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0.75rem 0.9rem;
+  }
+
+  .pc98-grid select {
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: var(--small-radius);
+    color: var(--main-text);
+    padding: 0.48rem 0.65rem;
+    font-size: 0.85rem;
+  }
+
+  .ok-pill {
+    font-size: 0.72rem;
+    padding: 0.16rem 0.5rem;
+    border-radius: 999px;
+    background: rgba(158, 206, 106, 0.16);
+    color: #9ece6a;
+    border: 1px solid rgba(158, 206, 106, 0.35);
+    white-space: nowrap;
+  }
+
   @media (max-width: 760px) {
     .two-col,
+    .pc98-grid,
     .preset-form-grid {
       grid-template-columns: 1fr;
     }

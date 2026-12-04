@@ -1,6 +1,7 @@
 <script lang="ts">
   import { platform } from '@tauri-apps/plugin-os';
   import { fade } from 'svelte/transition';
+  import EmulatorsTab from '$lib/components/runtime/EmulatorsTab.svelte';
   import PrefixesTab from '$lib/components/runtime/PrefixesTab.svelte';
   import RunnersTab from '$lib/components/runtime/RunnersTab.svelte';
   import { runtimeStore } from '$lib/stores/runtime.svelte';
@@ -21,9 +22,11 @@
   <div class="content" in:fade={{ duration: 100 }}>
     <div class="header">
       <div class="header-content">
-        <h1>Runtime</h1>
+        <h1>{isLinux ? 'Runtime' : 'Emulators'}</h1>
         <p>
-          Manage Proton/Wine runners, prefixes, and console emulator runtimes
+          {isLinux
+            ? 'Manage Proton/Wine runners, prefixes, and console emulator runtimes'
+            : 'Configure console and PC-98 emulator runtimes'}
         </p>
       </div>
       {#if isLinux && runtimeStore.activeTask}
@@ -69,14 +72,7 @@
     {:else if selectedTab === 'prefixes' && isLinux}
       <PrefixesTab />
     {:else if selectedTab === 'emulators'}
-      <div class="placeholder-card">
-        <i class="fa-solid fa-gamepad"></i>
-        <h2>Emulators</h2>
-        <p>
-          Configure PSX, PS2, PS3, PSP, Switch, and PC-98 emulators (coming in
-          Phase 5).
-        </p>
-      </div>
+      <EmulatorsTab />
     {/if}
   </div>
 </div>
@@ -189,38 +185,5 @@
   .tab-bar button.active::after {
     transform: scaleX(1);
     opacity: 1;
-  }
-
-  .placeholder-card {
-    background-color: var(--accent);
-    border-radius: var(--big-radius);
-    border: 1px solid rgba(255, 255, 255, 0.1);
-    padding: 3.5rem 2rem;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    text-align: center;
-    gap: 0.65rem;
-    color: var(--secondary-text);
-  }
-
-  .placeholder-card i {
-    font-size: 2.5rem;
-    color: var(--secondary);
-    opacity: 0.6;
-    margin-bottom: 0.25rem;
-  }
-
-  .placeholder-card h2 {
-    margin: 0;
-    color: var(--main-text);
-    font-size: 1.25rem;
-  }
-
-  .placeholder-card p {
-    margin: 0;
-    max-width: 480px;
-    font-size: 0.9rem;
-    line-height: 1.5;
   }
 </style>

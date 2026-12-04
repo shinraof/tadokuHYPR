@@ -6,7 +6,7 @@
   import { fly } from 'svelte/transition';
   import { platform } from '@tauri-apps/plugin-os';
   import { revealItemInDir, openUrl } from '@tauri-apps/plugin-opener';
-  import type { Novel } from '$lib/types';
+  import type { EmulatorPlatform, Novel } from '$lib/types';
   import { gamesStore } from '$lib/stores/games.svelte';
   import { runtimeStore } from '$lib/stores/runtime.svelte';
   import StatusSelector from '../StatusSelector.svelte';
@@ -154,6 +154,21 @@
           <span class="prefix-badge">
             <i class="fa-solid fa-layer-group"></i>
             {novel.launch_config.target.value}
+          </span>
+        </div>
+      {:else if novel.launch_config?.target?.type === 'emulator'}
+        {@const emuLabels: Record<EmulatorPlatform, string> = {
+          psx: 'PSX Emulator',
+          ps2: 'PS2 Emulator',
+          ps3: 'PS3 Emulator',
+          psp: 'PSP Emulator',
+          switch: 'Switch Emulator',
+          pc98: 'PC-98 (NP2kai)',
+        }}
+        <div class="prefix-badge-row">
+          <span class="prefix-badge">
+            <i class="fa-solid fa-gamepad"></i>
+            {emuLabels[novel.launch_config.target.value]}
           </span>
         </div>
       {/if}

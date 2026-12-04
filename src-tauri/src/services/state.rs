@@ -18,6 +18,7 @@ pub struct GameState {
     pub active_prefix_name: Option<String>,
     pub exit_script: Option<String>,
     pub exit_script_cwd: Option<String>,
+    pub graceful_shutdown: bool,
     pub current_playtime: u64,
     pub unflushed_seconds: u64,
     pub chars_read: u64,

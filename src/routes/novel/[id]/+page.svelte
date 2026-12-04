@@ -49,8 +49,6 @@
   // Jiten character count is now pre-fetched at startup and stored in game data
   const jitenCharCount = $derived(getAvailable(novel.jiten_char_count));
 
-  const isLinux = platform() === 'linux';
-
   const TABS: Tab[] = $derived([
     {
       label: 'Progress Overview',
@@ -76,7 +74,7 @@
     {
       label: 'Launch & Runtime',
       id: 'launch',
-      visible: isLinux,
+      visible: true,
       disabled: false,
       loading: false,
     },

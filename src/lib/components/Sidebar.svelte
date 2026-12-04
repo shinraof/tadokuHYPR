@@ -61,15 +61,13 @@
         <SquaresIcon style="font-size: 24px;" />
       </SidebarButton>
 
-      {#if isLinux}
-        <SidebarButton
-          active={page.url.pathname.startsWith(resolve('/runtime'))}
-          onclick={goRuntime}
-          tooltip="Runtime"
-        >
-          <i class="fa-solid fa-layer-group" style="font-size: 22px;"></i>
-        </SidebarButton>
-      {/if}
+      <SidebarButton
+        active={page.url.pathname.startsWith(resolve('/runtime'))}
+        onclick={goRuntime}
+        tooltip={isLinux ? 'Runtime' : 'Emulators'}
+      >
+        <i class="fa-solid fa-layer-group" style="font-size: 22px;"></i>
+      </SidebarButton>
 
       {#each pinnedGames as { id, icon, char, title, altTitle } (id)}
         <SidebarButton

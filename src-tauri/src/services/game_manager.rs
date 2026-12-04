@@ -86,8 +86,16 @@ impl<'a> GameManager<'a> {
                     anyhow::bail!("Wine and Proton prefix launching is only supported on Linux.");
                 }
             }
-            LaunchTarget::Emulator(_) => {
-                anyhow::bail!("Emulator launching will be added in Phase 5.");
+            LaunchTarget::Emulator(platform) => {
+                launchers::emulator::launch_emulator_game(
+                    self.app_handle,
+                    &game_id,
+                    &game,
+                    platform,
+                    &settings,
+                    &options,
+                )
+                .await?
             }
         };
 
@@ -127,22 +135,23 @@ impl<'a> GameManager<'a> {
                     .ok_or_else(|| anyhow!("Prefix '{}' not found.", prefix_name))?;
                 launchers::wine::preview_wine_launch(&game, &prefix, &settings, &options)
             }
-            LaunchTarget::Emulator(platform) => Ok(LaunchCommandPreview {
-                command_line: format!("<emulator {:?} preview available in Phase 5>", platform),
-                argv: Vec::new(),
-                working_dir: String::new(),
-                effective_env: Vec::new(),
-                warnings: vec!["Emulator command building will be added in Phase 5.".into()],
-            }),
+            LaunchTarget::Emulator(platform) => launchers::emulator::preview_emulator_launch(
+                self.app_handle,
+                game_id,
+                &game,
+                platform,
+                &settings,
+                &options,
+            ),
         }
     }
 
     pub fn close(&self) -> Result<()> {
-        let (pid, launcher_pid) = {
+        let (pid, launcher_pid, graceful_shutdown) = {
             let managed = self.app_handle.state::<ManagedState>();
             let state = managed.lock()?;
             match state.game {
-                Some(ref game) => (game.pid, game.launcher_pid),
+                Some(ref game) => (game.pid, game.launcher_pid, game.graceful_shutdown),
                 None => return Ok(()),
             }
         };
@@ -155,8 +164,8 @@ impl<'a> GameManager<'a> {
                     .args(["-TERM", &pgid_arg])
                     .status();
 
-                // Poll briefly so clean exits finish immediately before escalating to SIGKILL
-                for _ in 0..8 {
+                let poll_iters = if graceful_shutdown { 60 } else { 8 };
+                for _ in 0..poll_iters {
                     let mut sys = System::new_with_specifics(
                         RefreshKind::nothing().with_processes(ProcessRefreshKind::everything()),
                     );
@@ -180,7 +189,7 @@ impl<'a> GameManager<'a> {
         }
 
         #[cfg(not(unix))]
-        let _ = launcher_pid;
+        let _ = (launcher_pid, graceful_shutdown);
 
         let mut system = System::new_all();
         system.refresh_all();
@@ -196,17 +205,25 @@ impl<'a> GameManager<'a> {
     fn spawn_monitor(&self, game_id: String, game: Game, mut launched: LaunchedProcess) {
         let app_handle = self.app_handle.clone();
         tauri::async_runtime::spawn(async move {
-            let detect_needle = if game.process_file_path.trim().is_empty() {
-                game.exe_file_path.clone()
-            } else {
-                game.process_file_path.clone()
-            };
+            let detect_needle = launched
+                .override_process_path
+                .clone()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| {
+                    if game.process_file_path.trim().is_empty() {
+                        game.exe_file_path.clone()
+                    } else {
+                        game.process_file_path.clone()
+                    }
+                });
 
             let pid = Self::find_pid(
                 &app_handle,
                 &game_id,
                 &detect_needle,
                 launched.active_prefix_path.as_deref(),
+                launched.launcher_pid,
+                launched.use_launcher_pid_fallback,
                 &mut launched.exit_rx,
             )
             .await;
@@ -225,7 +242,7 @@ impl<'a> GameManager<'a> {
                 return;
             };
 
-            Self::set_game_state(&app_handle, &game_id, &game, pid, &launched);
+            Self::set_game_state(&app_handle, &game_id, &game, pid, &detect_needle, &launched);
             Self::start_tracking(&app_handle, &game_id);
         });
     }
@@ -235,6 +252,8 @@ impl<'a> GameManager<'a> {
         game_id: &str,
         process_path: &str,
         expected_wineprefix: Option<&str>,
+        launcher_pid: Option<u32>,
+        use_launcher_pid_fallback: bool,
         exit_rx: &mut Option<tokio::sync::watch::Receiver<Option<i32>>>,
     ) -> Option<Pid> {
         let max_attempts = 120u16; // 120 * 500ms = 60 seconds
@@ -243,6 +262,29 @@ impl<'a> GameManager<'a> {
                 SystemService::get_pid_from_process_path_scoped(process_path, expected_wineprefix)
             {
                 return Some(pid);
+            }
+
+            if use_launcher_pid_fallback && attempt >= 2 {
+                if let Some(lpid) = launcher_pid {
+                    let still_unexited = exit_rx
+                        .as_ref()
+                        .map(|rx| rx.borrow().is_none())
+                        .unwrap_or(true);
+                    if still_unexited {
+                        let target = Pid::from_u32(lpid);
+                        let mut sys = System::new_with_specifics(
+                            RefreshKind::nothing().with_processes(ProcessRefreshKind::everything()),
+                        );
+                        sys.refresh_processes_specifics(
+                            ProcessesToUpdate::Some(&[target]),
+                            true,
+                            ProcessRefreshKind::everything(),
+                        );
+                        if sys.process(target).is_some() {
+                            return Some(target);
+                        }
+                    }
+                }
             }
 
             if let Some(rx) = exit_rx {
@@ -280,6 +322,7 @@ impl<'a> GameManager<'a> {
         game_id: &str,
         game: &Game,
         pid: Pid,
+        detect_needle: &str,
         launched: &LaunchedProcess,
     ) {
         let managed = app_handle.state::<ManagedState>();
@@ -291,21 +334,16 @@ impl<'a> GameManager<'a> {
             }
         };
 
-        let detect_path = if game.process_file_path.trim().is_empty() {
-            game.exe_file_path.clone()
-        } else {
-            game.process_file_path.clone()
-        };
-
         state.game = Some(GameState {
             pid: pid.as_u32(),
             launcher_pid: launched.launcher_pid,
             id: game_id.to_string(),
-            process_file_path: detect_path,
+            process_file_path: detect_needle.to_string(),
             active_prefix_path: launched.active_prefix_path.clone(),
             active_prefix_name: launched.active_prefix_name.clone(),
             exit_script: launched.exit_script.clone(),
             exit_script_cwd: launched.exit_script_cwd.clone(),
+            graceful_shutdown: launched.graceful_shutdown,
             ..Default::default()
         });
 

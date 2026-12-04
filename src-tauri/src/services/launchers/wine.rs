@@ -361,6 +361,9 @@ pub async fn launch_wine_game(
         },
         exit_script_cwd: Some(plan.working_dir.to_string_lossy().into_owned()),
         exit_rx: Some(exit_rx),
+        override_process_path: None,
+        use_launcher_pid_fallback: false,
+        graceful_shutdown: false,
     })
 }
 

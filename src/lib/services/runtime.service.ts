@@ -3,11 +3,13 @@ import type {
   CreatePrefixRequest,
   DetectedRegistryKey,
   EditPrefixRequest,
+  EmulatorsSettings,
   EnvPreset,
   GamescopeConfig,
   InstalledRunner,
   LaunchCommandPreview,
   LaunchLogEntry,
+  Pc98BiosStatus,
   PrefixMigrationRequest,
   PrefixMigrationResult,
   PrefixUtility,
@@ -221,4 +223,18 @@ export async function launchTexthooker(
     gameId,
     prefixOverride: prefixOverride ?? null,
   });
+}
+
+export async function getEmulatorsSettings(): Promise<EmulatorsSettings> {
+  return invoke('get_emulators_settings');
+}
+
+export async function setEmulatorsSettings(
+  emulators: EmulatorsSettings,
+): Promise<void> {
+  return invoke('set_emulators_settings', { emulators });
+}
+
+export async function getPc98BiosStatus(): Promise<Pc98BiosStatus> {
+  return invoke('get_pc98_bios_status');
 }

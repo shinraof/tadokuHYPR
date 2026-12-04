@@ -5,7 +5,6 @@
   import { useWindowTitlebar } from '$lib/composables/useWindowTitlebar.svelte';
   import { onMount, onDestroy, type Snippet } from 'svelte';
   import { listen } from '@tauri-apps/api/event';
-  import { platform } from '@tauri-apps/plugin-os';
   import UpdateDialog from '$lib/components/UpdateDialog.svelte';
   import TaskConsoleDialog from '$lib/components/runtime/TaskConsoleDialog.svelte';
   import Sidebar from '$lib/components/Sidebar.svelte';
@@ -41,7 +40,7 @@
     await Promise.all([
       settingsStore.init(),
       gamesStore.init(),
-      platform() === 'linux' ? runtimeStore.init() : Promise.resolve(),
+      runtimeStore.init(),
     ]);
 
     unlistenCurrentGame = await listen(

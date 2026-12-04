@@ -1,3 +1,4 @@
+pub mod emulator;
 pub mod texthooker;
 pub mod wine;
 
@@ -109,6 +110,9 @@ pub struct LaunchedProcess {
     pub exit_script: Option<String>,
     pub exit_script_cwd: Option<String>,
     pub exit_rx: Option<watch::Receiver<Option<i32>>>,
+    pub override_process_path: Option<String>,
+    pub use_launcher_pid_fallback: bool,
+    pub graceful_shutdown: bool,
 }
 
 pub fn split_args(args_str: &str) -> Vec<String> {
@@ -621,5 +625,8 @@ pub async fn launch_native_game(
         },
         exit_script_cwd: Some(preview.working_dir),
         exit_rx: Some(exit_rx),
+        override_process_path: None,
+        use_launcher_pid_fallback: false,
+        graceful_shutdown: false,
     })
 }
