@@ -74,17 +74,17 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          curl -Lo /tmp/appimagetool https://github.com/AppImage/appimagetool/releases/latest/download/appimagetool-x86_64.AppImage
-          chmod +x /tmp/appimagetool
-          sudo mv /tmp/appimagetool /usr/local/bin/appimagetool
-          # appimagetool itself is an AppImage; extract it so it runs
-          # without FUSE, which GitHub runners don't have.
+          rm -rf /tmp/appimagetool-work /tmp/appimagetool-bin
+          mkdir -p /tmp/appimagetool-work /tmp/appimagetool-bin
+          curl -fsSL -o /tmp/appimagetool-work/appimagetool.AppImage https://github.com/AppImage/appimagetool/releases/latest/download/appimagetool-x86_64.AppImage
+          chmod +x /tmp/appimagetool-work/appimagetool.AppImage
           (
-            cd /usr/local/bin
-            sudo /usr/local/bin/appimagetool --appimage-extract > /dev/null
-            sudo mv squashfs-root /usr/local/appimagetool-squashfs-root
-            sudo ln -sf /usr/local/appimagetool-squashfs-root/AppRun /usr/local/bin/appimagetool
+            cd /tmp/appimagetool-work
+            ./appimagetool.AppImage --appimage-extract > /dev/null
           )
+          ln -sf /tmp/appimagetool-work/squashfs-root/AppRun /tmp/appimagetool-bin/appimagetool
+          export PATH="/tmp/appimagetool-bin:$PATH"
+          appimagetool --version
           APPIMAGE_PATH="$(find src-tauri/target/release/bundle/appimage -name '*.AppImage' | head -n1)"
           bash scripts/patch-appimage-wayland.sh "$APPIMAGE_PATH"
           gh release upload "${{ github.ref_name }}" "$APPIMAGE_PATH" --clobber
