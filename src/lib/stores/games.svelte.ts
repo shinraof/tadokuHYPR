@@ -1,13 +1,25 @@
 import { settingsStore } from '$lib/stores/settings.svelte';
 import * as gamesService from '$lib/services/games.service';
 import { toast } from 'svelte-sonner';
-import type { Game, GameDto, Novel, Options, ProcessItem } from '$lib/types';
+import type {
+  Game,
+  GameDto,
+  GameLaunchConfig,
+  Novel,
+  Options,
+  ProcessItem,
+} from '$lib/types';
 import { getPreferredTitle } from '$lib/util';
 
 class GamesStore {
   #games: Record<string, Game> = $state({});
   searchQuery: string = $state('');
   homeScrollTop: number = $state(0);
+  #preLaunchHook: ((gameId: string) => Promise<boolean>) | null = null;
+
+  registerPreLaunchHook(hook: (gameId: string) => Promise<boolean>): void {
+    this.#preLaunchHook = hook;
+  }
 
   get list(): Record<string, Game> {
     return this.#games;
@@ -206,6 +218,13 @@ class GamesStore {
   }
 
   async startGame(gameId: string): Promise<void> {
+    if (this.#preLaunchHook) {
+      const proceed = await this.#preLaunchHook(gameId);
+      if (!proceed) {
+        return;
+      }
+    }
+
     try {
       await gamesService.openGame(gameId);
     } catch (error) {
@@ -250,6 +269,20 @@ class GamesStore {
       }
       console.error(`Failed to set notes for game ${gameId}:`, error);
       toast.error(`Failed to save notes: ${error}`);
+      throw error;
+    }
+  }
+
+  async updateLaunchConfig(
+    gameId: string,
+    launchConfig: GameLaunchConfig,
+  ): Promise<void> {
+    try {
+      await gamesService.updateLaunchConfig(gameId, launchConfig);
+      await this.refresh();
+    } catch (error) {
+      console.error(`Failed to save launch config for ${gameId}:`, error);
+      toast.error(`Failed to save launch configuration: ${error}`);
       throw error;
     }
   }

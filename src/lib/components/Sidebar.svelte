@@ -10,7 +10,10 @@
   import { getAvailable } from '$lib/util';
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
+  import { platform } from '@tauri-apps/plugin-os';
   import { sessionStore } from '$lib/stores/session.svelte';
+
+  const isLinux = $derived(platform() === 'linux');
 
   function goHome() {
     if (page.url.pathname === resolve('/')) {
@@ -20,6 +23,10 @@
     } else {
       goto(resolve('/'));
     }
+  }
+
+  function goRuntime() {
+    goto(resolve('/runtime'));
   }
 
   let pinnedGames = $derived.by(() =>
@@ -46,8 +53,20 @@
   <section id="sidebar__header">
     <h1>多</h1>
     <div id="sidebar__header__buttons">
-      <SidebarButton onclick={goHome} tooltip="Library">
+      <SidebarButton
+        active={page.url.pathname === resolve('/')}
+        onclick={goHome}
+        tooltip="Library"
+      >
         <SquaresIcon style="font-size: 24px;" />
+      </SidebarButton>
+
+      <SidebarButton
+        active={page.url.pathname.startsWith(resolve('/runtime'))}
+        onclick={goRuntime}
+        tooltip={isLinux ? 'Runtime' : 'Emulators'}
+      >
+        <i class="fa-solid fa-layer-group" style="font-size: 22px;"></i>
       </SidebarButton>
 
       {#each pinnedGames as { id, icon, char, title, altTitle } (id)}

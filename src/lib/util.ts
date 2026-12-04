@@ -100,6 +100,32 @@ export async function pickExecutable(): Promise<string | null> {
         name: 'Game exe or shortcut path',
         extensions: ['exe', 'lnk', 'bat', 'sh'],
       },
+      {
+        name: 'Console ROMs / Disk Images',
+        extensions: [
+          'iso',
+          'cue',
+          'bin',
+          'chd',
+          'cso',
+          'pbp',
+          'nsp',
+          'xci',
+          'nca',
+          'fdi',
+          'hdm',
+          'hdi',
+          'nhd',
+          'd88',
+          'm3u',
+          'cmd',
+          'pkg',
+        ],
+      },
+      {
+        name: 'All Files',
+        extensions: ['*'],
+      },
     ],
   });
   return file as string | null;

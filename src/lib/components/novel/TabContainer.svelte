@@ -4,12 +4,16 @@
   import ProgressOverview from './ProgressOverview.svelte';
   import CharactersTab from './CharactersTab.svelte';
   import NotesTab from './NotesTab.svelte';
+  import LaunchConfigTab from './LaunchConfigTab.svelte';
+  import SavedataTab from './SavedataTab.svelte';
   import type { Novel, Tab } from '$lib/types';
 
   type Props = {
     novel: Novel;
     selectedTab: string;
     tabs: Tab[];
+    playing?: boolean;
+    onStopGame?: () => void;
     hoursPlayed: number;
     minutesPlayed: number;
     todayHoursPlayed: number;
@@ -29,6 +33,8 @@
     novel,
     selectedTab = $bindable(),
     tabs,
+    playing = false,
+    onStopGame = () => {},
     hoursPlayed,
     minutesPlayed,
     todayHoursPlayed,
@@ -105,6 +111,10 @@
         {onCancelEdit}
         {onStartEdit}
       />
+    {:else if selectedTab == 'launch'}
+      <LaunchConfigTab {novel} {playing} {onStopGame} />
+    {:else if selectedTab == 'savedata'}
+      <SavedataTab {novel} />
     {/if}
   </div>
 </div>

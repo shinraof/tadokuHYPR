@@ -1,4 +1,10 @@
-import type { Game, GameDto, ProcessItem, Options } from '$lib/types';
+import type {
+  Game,
+  GameDto,
+  GameLaunchConfig,
+  ProcessItem,
+  Options,
+} from '$lib/types';
 import { invoke } from '@tauri-apps/api/core';
 
 export async function load(): Promise<Record<string, Game>> {
@@ -58,6 +64,13 @@ export async function setCategories(
 
 export async function setNotes(gameId: string, notes: string): Promise<void> {
   await invoke('set_game_notes', { gameId, notes });
+}
+
+export async function updateLaunchConfig(
+  gameId: string,
+  launchConfig: GameLaunchConfig,
+): Promise<void> {
+  await invoke('update_game_launch_config', { gameId, launchConfig });
 }
 
 export async function openGame(gameId: string): Promise<void> {

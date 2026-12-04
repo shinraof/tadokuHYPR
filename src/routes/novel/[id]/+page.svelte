@@ -4,7 +4,10 @@
   import { page } from '$app/state';
   import { open } from '@tauri-apps/plugin-dialog';
   import ConfirmDialog from '$lib/components/ConfirmDialog.svelte';
+  import Dialog from '$lib/components/Dialog.svelte';
+  import ImportGameConfig from '$lib/components/home/ImportGameConfig.svelte';
   import { platform } from '@tauri-apps/plugin-os';
+  import ExportConfigDialog from '$lib/components/novel/ExportConfigDialog.svelte';
   import NovelHeader from '$lib/components/novel/NovelHeader.svelte';
   import TabContainer from '$lib/components/novel/TabContainer.svelte';
   import { gamesStore } from '$lib/stores/games.svelte';
@@ -40,6 +43,8 @@
   let isDeleteDialogOpen = $state(false);
   let resetStatsDialog = $state(false);
   let showProcessPathConfirm = $state(false);
+  let exportDialogOpen = $state(false);
+  let importDialogOpen = $state(false);
   let newExePath = $state<string | null>(null);
   let selectedTab = $state('progress');
   let downloadingCharacters = $state(false);
@@ -67,6 +72,20 @@
     {
       label: 'Notes',
       id: 'notes',
+      visible: true,
+      disabled: false,
+      loading: false,
+    },
+    {
+      label: 'Launch & Runtime',
+      id: 'launch',
+      visible: true,
+      disabled: false,
+      loading: false,
+    },
+    {
+      label: 'Savedata',
+      id: 'savedata',
       visible: true,
       disabled: false,
       loading: false,
@@ -169,7 +188,27 @@
       onDeleteDialog={openDeleteDialog}
       onResetStats={openResetStatsDialog}
       onDownloadCharacters={handleDownloadCharacters}
+      onExportConfig={() => (exportDialogOpen = true)}
+      onImportConfig={() => (importDialogOpen = true)}
     />
+
+    <ExportConfigDialog
+      isOpen={exportDialogOpen}
+      game={novel}
+      onClose={() => (exportDialogOpen = false)}
+    />
+
+    <Dialog show={importDialogOpen} close={() => (importDialogOpen = false)}>
+      {#snippet header()}
+        Import Config to {novel.title}
+      {/snippet}
+      <div style="margin: 0.75rem 0.25rem 0.25rem;">
+        <ImportGameConfig
+          existingGame={novel}
+          closeModal={() => (importDialogOpen = false)}
+        />
+      </div>
+    </Dialog>
 
     <ConfirmDialog
       bind:isOpen={isDeleteDialogOpen}
@@ -204,6 +243,8 @@
       {novel}
       bind:selectedTab
       tabs={TABS}
+      {playing}
+      onStopGame={gameActions.stopGame}
       hoursPlayed={stats.hoursPlayed}
       minutesPlayed={stats.minutesPlayed}
       todayHoursPlayed={stats.todayHoursPlayed}

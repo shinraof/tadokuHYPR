@@ -5,7 +5,11 @@ use crate::util::image;
 use anyhow::{Context, Result};
 pub use character::Character;
 use chrono::Local;
-pub use game::Game;
+#[allow(unused_imports)]
+pub use game::{
+    EmulatorPlatform, Game, GameLaunchConfig, GameSavedataConfig, GamescopeConfig, LaunchTarget,
+    Pc98Overrides, SavedataFileGroup, SavedataFolder, SavedataMode,
+};
 use log::{debug, info};
 use std::{collections::HashMap, fs, path::PathBuf, time};
 use tauri::{AppHandle, Manager};

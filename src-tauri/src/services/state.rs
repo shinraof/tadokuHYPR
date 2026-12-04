@@ -12,7 +12,13 @@ use tauri::AppHandle;
 pub struct GameState {
     pub id: String,
     pub pid: u32,
+    pub launcher_pid: Option<u32>,
     pub process_file_path: String,
+    pub active_prefix_path: Option<String>,
+    pub active_prefix_name: Option<String>,
+    pub exit_script: Option<String>,
+    pub exit_script_cwd: Option<String>,
+    pub graceful_shutdown: bool,
     pub current_playtime: u64,
     pub unflushed_seconds: u64,
     pub chars_read: u64,

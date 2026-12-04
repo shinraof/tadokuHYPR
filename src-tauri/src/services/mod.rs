@@ -1,8 +1,13 @@
+pub mod config_io;
 pub mod discord;
 pub mod game_manager;
 pub mod game_saver;
+pub mod gdrive;
 pub mod jiten;
+pub mod launchers;
 pub mod playtime;
+pub mod runtime;
+pub mod savedata;
 pub mod state;
 pub mod stores;
 pub mod system;

@@ -36,6 +36,32 @@ export function useGameActions(getNovel: () => Novel | undefined) {
             name: 'Game exe or shortcut path',
             extensions: ['exe', 'lnk', 'bat', 'sh'],
           },
+          {
+            name: 'Console ROMs / Disk Images',
+            extensions: [
+              'iso',
+              'cue',
+              'bin',
+              'chd',
+              'cso',
+              'pbp',
+              'nsp',
+              'xci',
+              'nca',
+              'fdi',
+              'hdm',
+              'hdi',
+              'nhd',
+              'd88',
+              'm3u',
+              'cmd',
+              'pkg',
+            ],
+          },
+          {
+            name: 'All Files',
+            extensions: ['*'],
+          },
         ],
       });
 

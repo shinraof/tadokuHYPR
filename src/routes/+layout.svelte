@@ -6,12 +6,15 @@
   import { onMount, onDestroy, type Snippet } from 'svelte';
   import { listen } from '@tauri-apps/api/event';
   import UpdateDialog from '$lib/components/UpdateDialog.svelte';
+  import TaskConsoleDialog from '$lib/components/runtime/TaskConsoleDialog.svelte';
+  import SavedataSyncDialog from '$lib/components/SavedataSyncDialog.svelte';
   import Sidebar from '$lib/components/Sidebar.svelte';
   import ContextMenu from '$lib/components/ContextMenu.svelte';
   import { Toaster, toast } from 'svelte-sonner';
   import { gamesStore } from '$lib/stores/games.svelte';
   import { settingsStore } from '$lib/stores/settings.svelte';
   import { sessionStore } from '$lib/stores/session.svelte';
+  import { runtimeStore } from '$lib/stores/runtime.svelte';
   import { type Event } from '@tauri-apps/api/event';
   import type { CurrentGame } from '$lib/types';
 
@@ -35,7 +38,11 @@
 
   onMount(async () => {
     window.addEventListener('keydown', handleKeydown);
-    await Promise.all([settingsStore.init(), gamesStore.init()]);
+    await Promise.all([
+      settingsStore.init(),
+      gamesStore.init(),
+      runtimeStore.init(),
+    ]);
 
     unlistenCurrentGame = await listen(
       'current_game',
@@ -64,6 +71,7 @@
     if (unlistenStatsSynced) unlistenStatsSynced();
     if (unlistenGameNotDetected) unlistenGameNotDetected();
     sessionStore.destroy();
+    runtimeStore.destroy();
   });
 </script>
 
@@ -85,6 +93,8 @@
   </div>
   <ContextMenu />
   <UpdateDialog />
+  <TaskConsoleDialog />
+  <SavedataSyncDialog />
   <Toaster
     position="top-right"
     offset={{

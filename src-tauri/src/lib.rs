@@ -52,6 +52,9 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(prevent_default())
         .manage(ShutdownToken(CancellationToken::new()))
+        .manage(services::runtime::tasks::TaskManager::new())
+        .manage(services::launchers::LaunchLogManager::new())
+        .manage(services::gdrive::GdriveClientState::new())
         .setup(|app| {
             info!("Starting Tadoku application");
             if let Err(e) = setup_app(app.handle()) {
@@ -120,7 +123,60 @@ pub fn run() {
             commands::storage::set_minimize_to_tray_on_close,
             commands::opener::open_game,
             commands::opener::close_game,
-            commands::opener::get_active_windows
+            commands::opener::get_active_windows,
+            commands::runtime::get_system_dependencies,
+            commands::runtime::get_runtime_paths,
+            commands::runtime::get_resolved_runtime_paths,
+            commands::runtime::set_runtime_paths,
+            commands::runtime::list_installed_runners,
+            commands::runtime::fetch_runner_releases,
+            commands::runtime::download_runner,
+            commands::runtime::delete_runner,
+            commands::runtime::cancel_runtime_task,
+            commands::runtime::get_codec_catalog,
+            commands::runtime::get_winetrick_presets,
+            commands::runtime::list_prefixes,
+            commands::runtime::create_prefix,
+            commands::runtime::edit_prefix,
+            commands::runtime::rename_prefix,
+            commands::runtime::delete_prefix,
+            commands::runtime::run_prefix_utility,
+            commands::runtime::open_prefix_terminal,
+            commands::launch::update_game_launch_config,
+            commands::launch::test_game_in_prefix,
+            commands::launch::preview_launch_command,
+            commands::launch::get_game_launch_logs,
+            commands::launch::clear_game_launch_logs,
+            commands::launch::list_env_presets,
+            commands::launch::save_custom_env_preset,
+            commands::launch::delete_custom_env_preset,
+            commands::launch::get_gamescope_default_params,
+            commands::launch::set_gamescope_default_params,
+            commands::launch::detect_game_registry_keys,
+            commands::launch::migrate_game_between_prefixes,
+            commands::launch::get_texthooker_settings,
+            commands::launch::set_texthooker_settings,
+            commands::launch::launch_texthooker,
+            commands::launch::get_emulators_settings,
+            commands::launch::set_emulators_settings,
+            commands::launch::get_pc98_bios_status,
+            commands::vndb::fetch_vn_by_id,
+            commands::config_io::export_game_config,
+            commands::config_io::export_prefix_config,
+            commands::config_io::inspect_config_file,
+            commands::config_io::import_game_config,
+            commands::config_io::import_prefix_config,
+            commands::savedata::get_savedata_settings,
+            commands::savedata::set_savedata_settings,
+            commands::savedata::get_gdrive_auth_status,
+            commands::savedata::save_gdrive_credentials,
+            commands::savedata::start_gdrive_device_login,
+            commands::savedata::poll_gdrive_device_login,
+            commands::savedata::logout_gdrive,
+            commands::savedata::update_game_savedata_config,
+            commands::savedata::auto_detect_game_savedata,
+            commands::savedata::sync_game_savedata,
+            commands::savedata::reset_game_sync_manifest
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");

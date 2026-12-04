@@ -4,9 +4,11 @@
   import bbobHTML from '@bbob/html';
   import html5Preset from '@bbob/preset-html5';
   import { fly } from 'svelte/transition';
+  import { platform } from '@tauri-apps/plugin-os';
   import { revealItemInDir, openUrl } from '@tauri-apps/plugin-opener';
-  import type { Novel } from '$lib/types';
+  import type { EmulatorPlatform, Novel } from '$lib/types';
   import { gamesStore } from '$lib/stores/games.svelte';
+  import { runtimeStore } from '$lib/stores/runtime.svelte';
   import StatusSelector from '../StatusSelector.svelte';
   import { settingsStore } from '$lib/stores/settings.svelte';
   import NsfwPlaceholder from '../NsfwPlaceholder.svelte';
@@ -25,6 +27,8 @@
     onResetStats: () => void;
     onDeleteDialog: () => void;
     onDownloadCharacters: () => void;
+    onExportConfig?: () => void;
+    onImportConfig?: () => void;
   };
 
   let {
@@ -39,6 +43,8 @@
     onResetStats,
     onDeleteDialog,
     onDownloadCharacters,
+    onExportConfig,
+    onImportConfig,
   }: Props = $props();
 
   const altTitle = $derived(getAvailable(novel.alt_title));
@@ -50,6 +56,12 @@
   let statusMenuRef: HTMLDivElement;
   let showStatusMenu = $state(false);
   let isLocalGame = $derived.by(() => novel.id.startsWith('l'));
+  const canShowTexthooker = $derived(
+    platform() === 'linux' &&
+      (runtimeStore.texthookerSettings.enabled ||
+        Boolean(novel.launch_config?.texthooker_override)) &&
+      (playing || novel.launch_config?.target?.type === 'prefix'),
+  );
 
   async function toggleStatus(status: string) {
     const currentStatuses = novel.categories || [];
@@ -141,6 +153,29 @@
       {:else}
         <h1>{novel.title}</h1>
       {/if}
+      {#if platform() === 'linux' && novel.launch_config?.target?.type === 'prefix' && novel.launch_config.target.value}
+        <div class="prefix-badge-row">
+          <span class="prefix-badge">
+            <i class="fa-solid fa-layer-group"></i>
+            {novel.launch_config.target.value}
+          </span>
+        </div>
+      {:else if novel.launch_config?.target?.type === 'emulator'}
+        {@const emuLabels: Record<EmulatorPlatform, string> = {
+          psx: 'PSX Emulator',
+          ps2: 'PS2 Emulator',
+          ps3: 'PS3 Emulator',
+          psp: 'PSP Emulator',
+          switch: 'Switch Emulator',
+          pc98: 'PC-98 (NP2kai)',
+        }}
+        <div class="prefix-badge-row">
+          <span class="prefix-badge">
+            <i class="fa-solid fa-gamepad"></i>
+            {emuLabels[novel.launch_config.target.value]}
+          </span>
+        </div>
+      {/if}
       <p class="description">
         <!-- eslint-disable svelte/no-at-html-tags -->
         {@html bbobHTML(novel.description, customHtml5Preset())}
@@ -173,6 +208,17 @@
         ></i>
         {novel.is_pinned ? 'Unpin' : 'Pin'}
       </button>
+
+      {#if canShowTexthooker}
+        <button
+          onclick={() => runtimeStore.launchTexthooker(novel.id)}
+          class="action-button"
+          title="Launch Texthooker in this game's prefix"
+        >
+          <i class="fa-solid fa-language"></i>
+          Texthooker
+        </button>
+      {/if}
 
       <div class="more-actions-container">
         <button
@@ -279,6 +325,30 @@
               </button>
             {/if}
 
+            {#if onExportConfig || onImportConfig}
+              <div class="menu-divider"></div>
+
+              {#if onExportConfig}
+                <button
+                  onclick={withMenuClose(onExportConfig, closeMenu)}
+                  class="menu-item"
+                >
+                  <i class="fa-solid fa-file-export"></i>
+                  Export Config…
+                </button>
+              {/if}
+
+              {#if onImportConfig}
+                <button
+                  onclick={withMenuClose(onImportConfig, closeMenu)}
+                  class="menu-item"
+                >
+                  <i class="fa-solid fa-file-import"></i>
+                  Import Config…
+                </button>
+              {/if}
+            {/if}
+
             <div class="menu-divider"></div>
 
             <button
@@ -374,6 +444,26 @@
     font-weight: 500;
     font-style: italic;
     opacity: 0.8;
+  }
+
+  .prefix-badge-row {
+    margin: 0.35rem 0 0.25rem 0;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+  }
+
+  .prefix-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    padding: 0.2rem 0.65rem;
+    border-radius: 999px;
+    font-size: 0.78rem;
+    font-weight: 600;
+    background: color-mix(in srgb, var(--primary) 18%, transparent);
+    color: var(--primary);
+    border: 1px solid color-mix(in srgb, var(--primary) 38%, transparent);
   }
 
   .description {

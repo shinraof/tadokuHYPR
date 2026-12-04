@@ -2,20 +2,24 @@ use crate::{
     prelude::{Fetchable, Result},
     services::{
         discord::DiscordGameDetails,
+        launchers::{
+            self, LaunchCommandPreview, LaunchLogManager, LaunchOptions, LaunchedProcess,
+        },
         playtime,
         state::{GameState, ManagedState},
-        stores::games::{Game, GamesStore},
+        stores::{
+            games::{Game, GamesStore, LaunchTarget},
+            prefixes::PrefixesStore,
+        },
         system::SystemService,
     },
 };
-use anyhow::Context;
-use lnk::encoding::WINDOWS_1252;
-use log::{debug, error};
+use anyhow::{anyhow, Context};
+use log::error;
 use serde_json::json;
-use std::{path::PathBuf, time::Duration};
-use sysinfo::{Pid, System};
+use std::time::Duration;
+use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, RefreshKind, System};
 use tauri::{AppHandle, Emitter, Manager};
-use tauri_plugin_shell::ShellExt;
 
 pub struct GameManager<'a> {
     app_handle: &'a AppHandle,
@@ -26,98 +30,301 @@ impl<'a> GameManager<'a> {
         Self { app_handle }
     }
 
-    pub fn open(&self, game_id: String) -> Result<()> {
+    pub async fn open(&self, game_id: String) -> Result<()> {
+        self.open_with_options(game_id, LaunchOptions::default())
+            .await
+    }
+
+    pub async fn open_with_options(&self, game_id: String, options: LaunchOptions) -> Result<()> {
+        let (already_running, settings) = {
+            let managed = self.app_handle.state::<ManagedState>();
+            let state = managed.lock()?;
+            (state.game.is_some(), state.settings.clone())
+        };
+
+        if already_running {
+            anyhow::bail!("A game session is already running. Close it first before starting another.");
+        }
+
         let store = GamesStore::new(self.app_handle)?;
         let game = store
             .get(&game_id)
             .context(format!("Game not found in store: {}", game_id))?;
 
-        self.launch_process(&game)?;
-        self.spawn_monitor(game_id, game);
+        let effective_target = match options.prefix_override {
+            Some(ref prefix_name) if !prefix_name.trim().is_empty() => {
+                LaunchTarget::Prefix(prefix_name.trim().to_string())
+            }
+            _ => game.launch_config.target.clone(),
+        };
+
+        let launched = match effective_target {
+            LaunchTarget::Native => {
+                launchers::launch_native_game(self.app_handle, &game_id, &game, &settings, &options)
+                    .await?
+            }
+            LaunchTarget::Prefix(prefix_name) => {
+                #[cfg(target_os = "linux")]
+                {
+                    let prefixes_store = PrefixesStore::new(self.app_handle)?;
+                    let prefix = prefixes_store
+                        .get(&prefix_name)?
+                        .ok_or_else(|| anyhow!("Prefix '{}' not found.", prefix_name))?;
+                    launchers::wine::launch_wine_game(
+                        self.app_handle,
+                        &game_id,
+                        &game,
+                        &prefix,
+                        &settings,
+                        &options,
+                    )
+                    .await?
+                }
+                #[cfg(not(target_os = "linux"))]
+                {
+                    let _ = prefix_name;
+                    anyhow::bail!("Wine and Proton prefix launching is only supported on Linux.");
+                }
+            }
+            LaunchTarget::Emulator(platform) => {
+                launchers::emulator::launch_emulator_game(
+                    self.app_handle,
+                    &game_id,
+                    &game,
+                    platform,
+                    &settings,
+                    &options,
+                )
+                .await?
+            }
+        };
+
+        self.spawn_monitor(game_id, game, launched);
         Ok(())
     }
 
+    pub fn preview_command(
+        &self,
+        game_id: &str,
+        options: LaunchOptions,
+    ) -> Result<LaunchCommandPreview> {
+        let settings = {
+            let managed = self.app_handle.state::<ManagedState>();
+            let state = managed.lock()?;
+            state.settings.clone()
+        };
+
+        let store = GamesStore::new(self.app_handle)?;
+        let game = store
+            .get(game_id)
+            .context(format!("Game not found in store: {}", game_id))?;
+
+        let effective_target = match options.prefix_override {
+            Some(ref prefix_name) if !prefix_name.trim().is_empty() => {
+                LaunchTarget::Prefix(prefix_name.trim().to_string())
+            }
+            _ => game.launch_config.target.clone(),
+        };
+
+        match effective_target {
+            LaunchTarget::Native => launchers::preview_native_launch(&game, &settings, &options),
+            LaunchTarget::Prefix(prefix_name) => {
+                let prefixes_store = PrefixesStore::new(self.app_handle)?;
+                let prefix = prefixes_store
+                    .get(&prefix_name)?
+                    .ok_or_else(|| anyhow!("Prefix '{}' not found.", prefix_name))?;
+                launchers::wine::preview_wine_launch(&game, &prefix, &settings, &options)
+            }
+            LaunchTarget::Emulator(platform) => launchers::emulator::preview_emulator_launch(
+                self.app_handle,
+                game_id,
+                &game,
+                platform,
+                &settings,
+                &options,
+            ),
+        }
+    }
+
     pub fn close(&self) -> Result<()> {
-        let managed = self.app_handle.state::<ManagedState>();
-        let state = managed.lock()?;
+        let (pid, launcher_pid, graceful_shutdown) = {
+            let managed = self.app_handle.state::<ManagedState>();
+            let state = managed.lock()?;
+            match state.game {
+                Some(ref game) => (game.pid, game.launcher_pid, game.graceful_shutdown),
+                None => return Ok(()),
+            }
+        };
 
-        if let Some(ref game) = state.game {
-            let mut system = System::new_all();
-            system.refresh_all();
+        #[cfg(unix)]
+        if let Some(pgid) = launcher_pid {
+            if pgid > 0 {
+                let pgid_arg = format!("-{}", pgid);
+                let _ = std::process::Command::new("kill")
+                    .args(["-TERM", &pgid_arg])
+                    .status();
 
-            if let Some(process) = system.process(Pid::from_u32(game.pid)) {
-                if process.kill() {
-                    process.wait();
+                let poll_iters = if graceful_shutdown { 60 } else { 8 };
+                for _ in 0..poll_iters {
+                    let mut sys = System::new_with_specifics(
+                        RefreshKind::nothing().with_processes(ProcessRefreshKind::everything()),
+                    );
+                    sys.refresh_processes_specifics(
+                        ProcessesToUpdate::Some(&[Pid::from_u32(pid), Pid::from_u32(pgid)]),
+                        true,
+                        ProcessRefreshKind::everything(),
+                    );
+                    if sys.process(Pid::from_u32(pid)).is_none()
+                        && sys.process(Pid::from_u32(pgid)).is_none()
+                    {
+                        return Ok(());
+                    }
+                    std::thread::sleep(Duration::from_millis(50));
                 }
+
+                let _ = std::process::Command::new("kill")
+                    .args(["-KILL", &pgid_arg])
+                    .status();
+            }
+        }
+
+        #[cfg(not(unix))]
+        let _ = (launcher_pid, graceful_shutdown);
+
+        let mut system = System::new_all();
+        system.refresh_all();
+
+        if let Some(process) = system.process(Pid::from_u32(pid)) {
+            if process.kill() {
+                process.wait();
             }
         }
         Ok(())
     }
 
-    fn launch_process(&self, game: &Game) -> Result<()> {
-        let mut exe_path = PathBuf::from(&game.exe_file_path);
-        let mut args_str = String::new();
-
-        if exe_path.extension().unwrap_or_default() == "lnk" {
-            Self::handle_open_lnk(&mut exe_path, &mut args_str)?;
-        }
-
-        let current_dir = exe_path
-            .parent()
-            .context("Failed to get parent directory")?;
-        let mut command = self
-            .app_handle
-            .shell()
-            .command(&exe_path)
-            .current_dir(current_dir);
-
-        if !args_str.is_empty() {
-            command = command.args(Self::split_args(&args_str));
-        }
-
-        command.spawn().context("Failed to spawn game process")?;
-        Ok(())
-    }
-
-    fn spawn_monitor(&self, game_id: String, game: Game) {
+    fn spawn_monitor(&self, game_id: String, game: Game, mut launched: LaunchedProcess) {
         let app_handle = self.app_handle.clone();
         tauri::async_runtime::spawn(async move {
-            let pid = match Self::find_pid(&game.process_file_path).await {
-                Some(pid) => pid,
-                None => {
-                    error!("Timeout: couldn't find process for {}", game_id);
-                    if let Err(e) = app_handle.emit(
-                        "game_not_detected",
-                        json!({
-                            "id": game_id,
-                            "title": game.title,
-                        }),
-                    ) {
-                        error!("Error emitting game_not_detected event: {}", e);
+            let detect_needle = launched
+                .override_process_path
+                .clone()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| {
+                    if game.process_file_path.trim().is_empty() {
+                        game.exe_file_path.clone()
+                    } else {
+                        game.process_file_path.clone()
                     }
-                    return;
+                });
+
+            let pid = Self::find_pid(
+                &app_handle,
+                &game_id,
+                &detect_needle,
+                launched.active_prefix_path.as_deref(),
+                launched.launcher_pid,
+                launched.use_launcher_pid_fallback,
+                &mut launched.exit_rx,
+            )
+            .await;
+
+            let Some(pid) = pid else {
+                error!("Timeout or early exit: couldn't find process for {}", game_id);
+                if let Err(e) = app_handle.emit(
+                    "game_not_detected",
+                    json!({
+                        "id": game_id,
+                        "title": game.title,
+                    }),
+                ) {
+                    error!("Error emitting game_not_detected event: {}", e);
                 }
+                return;
             };
 
-            Self::set_game_state(&app_handle, &game_id, &game, pid);
+            Self::set_game_state(&app_handle, &game_id, &game, pid, &detect_needle, &launched);
             Self::start_tracking(&app_handle, &game_id);
         });
     }
 
-    async fn find_pid(process_path: &str) -> Option<Pid> {
-        for attempt in 1..=60u8 {
-            if let Some(pid) = SystemService::get_pid_from_process_path(process_path) {
+    async fn find_pid(
+        app_handle: &AppHandle,
+        game_id: &str,
+        process_path: &str,
+        expected_wineprefix: Option<&str>,
+        launcher_pid: Option<u32>,
+        use_launcher_pid_fallback: bool,
+        exit_rx: &mut Option<tokio::sync::watch::Receiver<Option<i32>>>,
+    ) -> Option<Pid> {
+        let max_attempts = 120u16; // 120 * 500ms = 60 seconds
+        for attempt in 1..=max_attempts {
+            if let Some(pid) =
+                SystemService::get_pid_from_process_path_scoped(process_path, expected_wineprefix)
+            {
                 return Some(pid);
             }
-            if attempt == 60 {
+
+            if use_launcher_pid_fallback && attempt >= 2 {
+                if let Some(lpid) = launcher_pid {
+                    let still_unexited = exit_rx
+                        .as_ref()
+                        .map(|rx| rx.borrow().is_none())
+                        .unwrap_or(true);
+                    if still_unexited {
+                        let target = Pid::from_u32(lpid);
+                        let mut sys = System::new_with_specifics(
+                            RefreshKind::nothing().with_processes(ProcessRefreshKind::everything()),
+                        );
+                        sys.refresh_processes_specifics(
+                            ProcessesToUpdate::Some(&[target]),
+                            true,
+                            ProcessRefreshKind::everything(),
+                        );
+                        if sys.process(target).is_some() {
+                            return Some(target);
+                        }
+                    }
+                }
+            }
+
+            if let Some(rx) = exit_rx {
+                let exit_code = *rx.borrow();
+                if let Some(code) = exit_code {
+                    if code != 0 {
+                        app_handle.state::<LaunchLogManager>().push(
+                            app_handle,
+                            game_id,
+                            "system",
+                            format!(
+                                "Launcher exited early with code {} before game process was detected; performing final check...",
+                                code
+                            ),
+                        );
+                        tokio::time::sleep(Duration::from_secs(2)).await;
+                        return SystemService::get_pid_from_process_path_scoped(
+                            process_path,
+                            expected_wineprefix,
+                        );
+                    }
+                }
+            }
+
+            if attempt == max_attempts {
                 break;
             }
-            tokio::time::sleep(Duration::from_secs(1)).await;
+            tokio::time::sleep(Duration::from_millis(500)).await;
         }
         None
     }
 
-    fn set_game_state(app_handle: &AppHandle, game_id: &str, game: &Game, pid: Pid) {
+    fn set_game_state(
+        app_handle: &AppHandle,
+        game_id: &str,
+        game: &Game,
+        pid: Pid,
+        detect_needle: &str,
+        launched: &LaunchedProcess,
+    ) {
         let managed = app_handle.state::<ManagedState>();
         let mut state = match managed.lock() {
             Ok(s) => s,
@@ -129,9 +336,14 @@ impl<'a> GameManager<'a> {
 
         state.game = Some(GameState {
             pid: pid.as_u32(),
+            launcher_pid: launched.launcher_pid,
             id: game_id.to_string(),
-            process_file_path: game.process_file_path.clone(),
-            chars_read: game.chars_read,
+            process_file_path: detect_needle.to_string(),
+            active_prefix_path: launched.active_prefix_path.clone(),
+            active_prefix_name: launched.active_prefix_name.clone(),
+            exit_script: launched.exit_script.clone(),
+            exit_script_cwd: launched.exit_script_cwd.clone(),
+            graceful_shutdown: launched.graceful_shutdown,
             ..Default::default()
         });
 
@@ -173,63 +385,83 @@ impl<'a> GameManager<'a> {
         {
             error!("Error emitting current_game event: {}", e);
         }
+
+        #[cfg(target_os = "linux")]
+        Self::maybe_schedule_texthooker_autolaunch(app_handle, game_id);
     }
 
-    fn handle_open_lnk(exe_path: &mut PathBuf, args: &mut String) -> anyhow::Result<()> {
-        debug!("Handling .lnk file: {:?}", exe_path);
+    #[cfg(target_os = "linux")]
+    fn maybe_schedule_texthooker_autolaunch(app_handle: &AppHandle, game_id: &str) {
+        let (texthooker_settings, active_prefix_opt) = {
+            let managed = app_handle.state::<ManagedState>();
+            let Ok(lock) = managed.lock() else {
+                return;
+            };
+            let active_prefix = lock
+                .game
+                .as_ref()
+                .filter(|g| g.id == game_id)
+                .and_then(|g| g.active_prefix_name.clone());
+            (lock.settings.texthooker.clone(), active_prefix)
+        };
 
-        let lnk = lnk::ShellLink::open(&exe_path, WINDOWS_1252)
-            .context(format!("Error opening .lnk file {:?}", exe_path))?;
-
-        *args = lnk
-            .string_data()
-            .command_line_arguments()
-            .as_ref()
-            .unwrap_or(&String::new())
-            .to_owned();
-
-        let mut resolved_path = None;
-
-        if let Some(target) = lnk.link_target() {
-            resolved_path = Some(PathBuf::from(target));
+        if !texthooker_settings.enabled || !texthooker_settings.auto_launch {
+            return;
         }
 
-        if resolved_path.is_none() {
-            if let Some(rel_path) = lnk.string_data().relative_path() {
-                if let Some(parent_dir) = exe_path.parent() {
-                    resolved_path = Some(parent_dir.join(rel_path));
-                }
+        let Some(prefix_name) = active_prefix_opt.filter(|p| !p.trim().is_empty()) else {
+            return;
+        };
+
+        let Ok(store) = GamesStore::new(app_handle) else {
+            return;
+        };
+        let Some(game) = store.get(game_id) else {
+            return;
+        };
+
+        if launchers::texthooker::resolve_texthooker_path(&game, &texthooker_settings).is_none() {
+            return;
+        }
+
+        let app = app_handle.clone();
+        let gid = game_id.to_string();
+        let delay = texthooker_settings.auto_launch_delay_secs.min(60);
+
+        tauri::async_runtime::spawn(async move {
+            if delay > 0 {
+                tokio::time::sleep(Duration::from_secs(delay as u64)).await;
             }
-        }
 
-        let final_path = resolved_path.context(format!(
-            "Could not resolve a valid target path in .lnk file: {:?}",
-            exe_path
-        ))?;
+            let still_running = {
+                let managed = app.state::<ManagedState>();
+                managed
+                    .lock()
+                    .ok()
+                    .and_then(|lock| lock.game.as_ref().map(|g| g.id == gid))
+                    .unwrap_or(false)
+            };
 
-        *exe_path = dunce::canonicalize(&final_path).context(format!(
-            "Error resolving canonical path for: {:?}",
-            final_path
-        ))?;
+            if !still_running {
+                return;
+            }
 
-        debug!(
-            "Successfully processed .lnk file. Resolved exe_path: {:?}, args: {:?}",
-            exe_path, args
-        );
-
-        Ok(())
-    }
-
-    fn split_args(args_str: &str) -> Vec<String> {
-        #[cfg(target_os = "windows")]
-        {
-            winsplit::split(args_str)
-        }
-
-        #[cfg(not(target_os = "windows"))]
-        {
-            shell_words::split(args_str)
-                .unwrap_or_else(|_| args_str.split_whitespace().map(|s| s.to_string()).collect())
-        }
+            if let Err(err) = launchers::texthooker::launch_texthooker(&app, &gid, Some(&prefix_name)).await {
+                let msg = format!("{:#}", err);
+                app.state::<LaunchLogManager>().push(
+                    &app,
+                    &gid,
+                    "stderr",
+                    format!("[texthooker] Auto-launch failed: {}", msg),
+                );
+                let _ = app.emit(
+                    "texthooker_error",
+                    json!({
+                        "game_id": gid,
+                        "error": msg,
+                    }),
+                );
+            }
+        });
     }
 }

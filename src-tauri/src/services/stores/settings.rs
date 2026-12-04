@@ -46,6 +46,86 @@ pub enum PlaytimeDisplayMode {
     Filtered,
 }
 
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct RuntimePaths {
+    pub wine_runners_dir: String,
+    pub proton_runners_dir: String,
+    pub prefixes_dir: String,
+    pub font_folder: String,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+#[serde(default)]
+pub struct TexthookerSettings {
+    pub enabled: bool,
+    pub path: String,
+    pub auto_launch: bool,
+    pub auto_launch_delay_secs: u32,
+    pub auto_attach_textractor: bool,
+}
+
+impl Default for TexthookerSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            path: String::new(),
+            auto_launch: false,
+            auto_launch_delay_secs: 3,
+            auto_attach_textractor: true,
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct EmulatorConfigEntry {
+    pub path: String,
+    pub args: String,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct Pc98EmulatorConfig {
+    pub retroarch_path: String,
+    pub core_path: String,
+    pub system_path: String,
+    pub args: String,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct EmulatorsSettings {
+    pub psx: EmulatorConfigEntry,
+    pub ps2: EmulatorConfigEntry,
+    pub ps3: EmulatorConfigEntry,
+    pub psp: EmulatorConfigEntry,
+    pub switch: EmulatorConfigEntry,
+    pub pc98: Pc98EmulatorConfig,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+#[serde(default)]
+pub struct SavedataSettings {
+    pub enabled: bool,
+    pub auto_detect: bool,
+    pub sync_all_by_default: bool,
+    pub gdrive_root_folder: String,
+    pub gdrive_client_id: String,
+}
+
+impl Default for SavedataSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            auto_detect: true,
+            sync_all_by_default: false,
+            gdrive_root_folder: String::from("TadokuHYPR"),
+            gdrive_client_id: String::new(),
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct Settings {
     pub disable_presence_on_nsfw: bool,
@@ -61,6 +141,16 @@ pub struct Settings {
     pub blur_nsfw_images: bool,
     pub jiten_base_url: String,
     pub minimize_to_tray_on_close: bool,
+    #[serde(default)]
+    pub runtime_paths: RuntimePaths,
+    #[serde(default)]
+    pub texthooker: TexthookerSettings,
+    #[serde(default)]
+    pub emulators: EmulatorsSettings,
+    #[serde(default)]
+    pub savedata: SavedataSettings,
+    #[serde(default)]
+    pub gamescope_default_params: String,
 }
 
 impl Default for Settings {
@@ -79,6 +169,11 @@ impl Default for Settings {
             blur_nsfw_images: true,
             jiten_base_url: "https://api.jiten.moe".to_string(),
             minimize_to_tray_on_close: true,
+            runtime_paths: RuntimePaths::default(),
+            texthooker: TexthookerSettings::default(),
+            emulators: EmulatorsSettings::default(),
+            savedata: SavedataSettings::default(),
+            gamescope_default_params: String::new(),
         }
     }
 }

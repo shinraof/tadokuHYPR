@@ -3,9 +3,10 @@
   import SidebarButton from '$lib/components/SidebarButton.svelte';
   import AddVndbGame from './AddVndbGame.svelte';
   import AddManualGame from './AddManualGame.svelte';
+  import ImportGameConfig from './ImportGameConfig.svelte';
 
   let showModal = $state(false);
-  let mode: 'vndb' | 'manual' = $state('vndb');
+  let mode: 'vndb' | 'manual' | 'import' = $state('vndb');
 
   const openModal = () => (showModal = true);
 
@@ -42,12 +43,21 @@
         >
           Manual Entry
         </button>
+        <button
+          class="mode-btn"
+          class:active={mode === 'import'}
+          onclick={() => (mode = 'import')}
+        >
+          Import Config
+        </button>
       </div>
 
       {#if mode === 'vndb'}
         <AddVndbGame {closeModal} />
-      {:else}
+      {:else if mode === 'manual'}
         <AddManualGame {closeModal} />
+      {:else}
+        <ImportGameConfig {closeModal} />
       {/if}
     </section>
   </Dialog>

@@ -169,7 +169,7 @@ impl PlaytimeService {
     }
 
     pub fn end_session(&self) {
-        let (unflushed_seconds, chars_read, game_id) = {
+        let (unflushed_seconds, chars_read, game_id, exit_script, exit_script_cwd) = {
             let state = self.app_handle.state::<ManagedState>();
             let mut state = match state.lock() {
                 Ok(s) => s,
@@ -179,7 +179,13 @@ impl PlaytimeService {
                 }
             };
             let game_state = match state.game.take() {
-                Some(g) => (g.unflushed_seconds, g.chars_read, g.id),
+                Some(g) => (
+                    g.unflushed_seconds,
+                    g.chars_read,
+                    g.id,
+                    g.exit_script,
+                    g.exit_script_cwd,
+                ),
                 None => return,
             };
 
@@ -207,5 +213,22 @@ impl PlaytimeService {
         {
             error!("Error happened while emitting current_game event: {}", e);
         }
+
+        if let Some(script) = exit_script {
+            if !script.trim().is_empty() {
+                crate::services::launchers::run_exit_script(
+                    &self.app_handle,
+                    &game_id,
+                    &script,
+                    exit_script_cwd.as_deref(),
+                );
+            }
+        }
+
+        let app_clone = self.app_handle.clone();
+        let gid_clone = game_id.clone();
+        tauri::async_runtime::spawn(async move {
+            crate::services::savedata::maybe_run_post_exit_sync(app_clone, gid_clone).await;
+        });
     }
 }
