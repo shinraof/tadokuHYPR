@@ -17,5 +17,6 @@
     }
   },
   "include-component-in-tag": true,
-  "tag-separator": "-"
+  "tag-separator": "-",
+  "draft": true
 }
