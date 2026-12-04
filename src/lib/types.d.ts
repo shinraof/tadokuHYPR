@@ -571,3 +571,61 @@ export interface VndbLookupResult {
   image: VndbLookupImage | null;
   description: string | null;
 }
+
+export interface SavedataSettings {
+  enabled: boolean;
+  auto_detect: boolean;
+  sync_all_by_default: boolean;
+  gdrive_root_folder: string;
+  gdrive_client_id: string;
+}
+
+export interface GdriveAuthStatus {
+  connected: boolean;
+  has_client_id: boolean;
+  has_client_secret: boolean;
+  account_email: string | null;
+  account_name: string | null;
+  root_folder: string;
+}
+
+export interface DeviceCodeInfo {
+  device_code: string;
+  user_code: string;
+  verification_url: string;
+  expires_in: number;
+  interval: number;
+}
+
+export type ConflictResolution = 'defer' | 'prefer_local' | 'prefer_remote';
+
+export interface SyncConflict {
+  rel_path: string;
+  local_mtime: number;
+  remote_mtime: number;
+}
+
+export interface SavedataSyncResult {
+  game_id: string;
+  uploaded: string[];
+  downloaded: string[];
+  deleted_local: string[];
+  deleted_remote: string[];
+  skipped: string[];
+  deferred_conflicts: SyncConflict[];
+  restored_savedata_config: GameSavedataConfig | null;
+  synced_at: string;
+}
+
+export interface DetectedSavedataCandidate {
+  path: string;
+  reason: string;
+  score: number;
+}
+
+export interface SavedataSyncFinishedEvent {
+  game_id: string;
+  title: string;
+  result: SavedataSyncResult | null;
+  error: string | null;
+}

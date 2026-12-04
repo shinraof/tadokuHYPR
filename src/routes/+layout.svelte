@@ -7,6 +7,7 @@
   import { listen } from '@tauri-apps/api/event';
   import UpdateDialog from '$lib/components/UpdateDialog.svelte';
   import TaskConsoleDialog from '$lib/components/runtime/TaskConsoleDialog.svelte';
+  import SavedataSyncDialog from '$lib/components/SavedataSyncDialog.svelte';
   import Sidebar from '$lib/components/Sidebar.svelte';
   import ContextMenu from '$lib/components/ContextMenu.svelte';
   import { Toaster, toast } from 'svelte-sonner';
@@ -93,6 +94,7 @@
   <ContextMenu />
   <UpdateDialog />
   <TaskConsoleDialog />
+  <SavedataSyncDialog />
   <Toaster
     position="top-right"
     offset={{

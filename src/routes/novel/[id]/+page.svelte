@@ -83,6 +83,13 @@
       disabled: false,
       loading: false,
     },
+    {
+      label: 'Savedata',
+      id: 'savedata',
+      visible: true,
+      disabled: false,
+      loading: false,
+    },
   ]);
 
   // Effects

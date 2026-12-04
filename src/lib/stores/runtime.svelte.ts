@@ -4,11 +4,15 @@ import type {
   CodecInfo,
   ConfigImportPreview,
   CreatePrefixRequest,
+  DetectedSavedataCandidate,
+  DeviceCodeInfo,
   EditPrefixRequest,
   EmulatorsSettings,
   EnvPreset,
   ExportFormat,
   ExportSummary,
+  GameSavedataConfig,
+  GdriveAuthStatus,
   ImportGameConfigRequest,
   ImportGameConfigResult,
   ImportPrefixConfigRequest,
@@ -24,6 +28,10 @@ import type {
   RuntimeTaskLog,
   RuntimeTaskProgress,
   RuntimeTaskStarted,
+  SavedataSettings,
+  SavedataSyncFinishedEvent,
+  SavedataSyncResult,
+  SyncConflict,
   SystemDependencyStatus,
   TexthookerLaunchResult,
   TexthookerSettings,
@@ -32,6 +40,20 @@ import type {
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { platform } from '@tauri-apps/plugin-os';
 import { toast } from 'svelte-sonner';
+
+export type SavedataSyncDialogPhase = 'syncing' | 'conflict' | 'error';
+export type ConflictChoice = 'prefer_remote' | 'prefer_local' | 'skip' | 'cancel';
+
+export interface SavedataSyncDialogState {
+  gameId: string;
+  title: string;
+  phase: SavedataSyncDialogPhase;
+  isPreLaunch: boolean;
+  conflicts: SyncConflict[];
+  errorMessage: string | null;
+  resolveConflict?: (choice: ConflictChoice) => void;
+  resolveError?: (launchAnyway: boolean) => void;
+}
 
 export interface ActiveRuntimeTask {
   taskId: string;
@@ -124,6 +146,25 @@ class RuntimeStore {
   activeTask: ActiveRuntimeTask | null = $state(null);
   consoleOpen: boolean = $state(false);
 
+  savedataSettings: SavedataSettings = $state({
+    enabled: false,
+    auto_detect: true,
+    sync_all_by_default: false,
+    gdrive_root_folder: 'TadokuHYPR',
+    gdrive_client_id: '',
+  });
+  gdriveAuth: GdriveAuthStatus = $state({
+    connected: false,
+    has_client_id: false,
+    has_client_secret: false,
+    account_email: null,
+    account_name: null,
+    root_folder: 'TadokuHYPR',
+  });
+  syncingGameId: string | null = $state(null);
+  lastSyncByGame: Record<string, SavedataSyncResult> = $state({});
+  syncDialog: SavedataSyncDialogState | null = $state(null);
+
   #unlisteners: UnlistenFn[] = [];
   #initialized = false;
 
@@ -186,12 +227,49 @@ class RuntimeStore {
           ]);
         }
       }),
+      listen<SavedataSyncFinishedEvent>(
+        'savedata_sync_finished',
+        (event) => {
+          const p = event.payload;
+          if (p.error) {
+            toast.error(`Cloud save sync failed (${p.title}): ${p.error}`);
+            return;
+          }
+          if (p.result) {
+            this.lastSyncByGame = {
+              ...this.lastSyncByGame,
+              [p.game_id]: p.result,
+            };
+            if (p.result.restored_savedata_config) {
+              void gamesStore.refresh();
+            }
+            const totalChanges =
+              p.result.uploaded.length +
+              p.result.downloaded.length +
+              p.result.deleted_local.length +
+              p.result.deleted_remote.length;
+            if (p.result.deferred_conflicts.length > 0) {
+              toast.info(
+                `Cloud sync finished for ${p.title} with ${p.result.deferred_conflicts.length} conflict(s) pending`,
+              );
+            } else if (totalChanges > 0) {
+              toast.success(
+                `Synced saves for ${p.title} (${p.result.uploaded.length}↑, ${p.result.downloaded.length}↓)`,
+              );
+            }
+          }
+        },
+      ),
     ]);
     this.#unlisteners = [...taskUnlisteners];
+
+    gamesStore.registerPreLaunchHook((gameId) => this.runPreLaunchSync(gameId));
 
     await Promise.all([
       this.refreshEmulatorsSettings(),
       this.refreshPc98BiosStatus(),
+      this.refreshSavedataSettings(),
+      this.refreshGdriveAuth(),
     ]);
 
     if (platform() !== 'linux') {
@@ -823,6 +901,278 @@ class RuntimeStore {
       }
       await Promise.all([this.refreshPrefixes(), this.refreshInstalled()]);
       return null;
+    }
+  }
+
+  async refreshSavedataSettings(): Promise<void> {
+    try {
+      this.savedataSettings = await runtimeService.getSavedataSettings();
+    } catch (error) {
+      console.error('Failed to load savedata settings:', error);
+    }
+  }
+
+  async saveSavedataSettings(next: SavedataSettings): Promise<void> {
+    try {
+      const saved = await runtimeService.setSavedataSettings(next);
+      this.savedataSettings = saved;
+      await this.refreshGdriveAuth();
+      toast.success('Cloud savedata settings saved');
+    } catch (error) {
+      console.error('Failed to save savedata settings:', error);
+      toast.error(`Failed to save savedata settings: ${error}`);
+      throw error;
+    }
+  }
+
+  async refreshGdriveAuth(): Promise<void> {
+    try {
+      this.gdriveAuth = await runtimeService.getGdriveAuthStatus();
+    } catch (error) {
+      console.error('Failed to read Google Drive auth status:', error);
+    }
+  }
+
+  async saveGdriveCredentials(
+    clientId: string,
+    clientSecret: string | null,
+  ): Promise<GdriveAuthStatus | null> {
+    try {
+      const status = await runtimeService.saveGdriveCredentials(
+        clientId,
+        clientSecret,
+      );
+      this.gdriveAuth = status;
+      this.savedataSettings = {
+        ...this.savedataSettings,
+        gdrive_client_id: clientId.trim(),
+      };
+      toast.success('Google OAuth credentials saved');
+      return status;
+    } catch (error) {
+      console.error('Failed to save Google credentials:', error);
+      toast.error(`Failed to save credentials: ${error}`);
+      return null;
+    }
+  }
+
+  async startGdriveDeviceLogin(): Promise<DeviceCodeInfo | null> {
+    try {
+      return await runtimeService.startGdriveDeviceLogin();
+    } catch (error) {
+      console.error('Failed to start Google sign-in:', error);
+      toast.error(`Google sign-in failed to start: ${error}`);
+      return null;
+    }
+  }
+
+  async pollGdriveDeviceLogin(
+    deviceCode: string,
+    intervalSecs: number,
+    expiresInSecs: number,
+    taskId: string,
+  ): Promise<GdriveAuthStatus | null> {
+    try {
+      const status = await runtimeService.pollGdriveDeviceLogin(
+        deviceCode,
+        intervalSecs,
+        expiresInSecs,
+        taskId,
+      );
+      this.gdriveAuth = status;
+      toast.success(
+        status.account_email
+          ? `Signed in to Google Drive as ${status.account_email}`
+          : 'Signed in to Google Drive',
+      );
+      return status;
+    } catch (error) {
+      const msg = String(error);
+      if (!msg.toLowerCase().includes('cancel')) {
+        toast.error(`Google sign-in failed: ${msg}`);
+      }
+      return null;
+    }
+  }
+
+  async cancelGdriveDeviceLogin(taskId: string): Promise<void> {
+    try {
+      await runtimeService.cancelRuntimeTask(taskId);
+    } catch (error) {
+      console.error('Failed cancelling device login:', error);
+    }
+  }
+
+  async logoutGdrive(): Promise<void> {
+    try {
+      this.gdriveAuth = await runtimeService.logoutGdrive();
+      toast.success('Signed out of Google Drive');
+    } catch (error) {
+      console.error('Failed to sign out of Google Drive:', error);
+      toast.error(`Failed to sign out: ${error}`);
+    }
+  }
+
+  async updateGameSavedataConfig(
+    gameId: string,
+    savedata: GameSavedataConfig,
+  ): Promise<void> {
+    try {
+      await runtimeService.updateGameSavedataConfig(gameId, savedata);
+      await gamesStore.refresh();
+      toast.success('Savedata configuration saved');
+    } catch (error) {
+      console.error('Failed to save game savedata config:', error);
+      toast.error(`Failed to save savedata config: ${error}`);
+      throw error;
+    }
+  }
+
+  async autoDetectGameSavedata(
+    gameId: string,
+  ): Promise<DetectedSavedataCandidate[]> {
+    try {
+      return await runtimeService.autoDetectGameSavedata(gameId);
+    } catch (error) {
+      console.error('Failed to auto-detect savedata:', error);
+      toast.error(`Auto-detect failed: ${error}`);
+      return [];
+    }
+  }
+
+  async resetGameSyncManifest(gameId: string): Promise<void> {
+    try {
+      await runtimeService.resetGameSyncManifest(gameId);
+      const next = { ...this.lastSyncByGame };
+      delete next[gameId];
+      this.lastSyncByGame = next;
+      toast.success('Reset sync manifest for this game');
+    } catch (error) {
+      console.error('Failed resetting sync manifest:', error);
+      toast.error(`Failed resetting manifest: ${error}`);
+    }
+  }
+
+  async runPreLaunchSync(gameId: string): Promise<boolean> {
+    if (!this.savedataSettings.enabled || !this.gdriveAuth.connected) {
+      return true;
+    }
+    const game = gamesStore.getById(gameId);
+    if (!game) return true;
+    if (!game.savedata?.gdrive_enabled && !this.savedataSettings.sync_all_by_default) {
+      return true;
+    }
+    return this.syncGameSavedataInteractive(gameId, true);
+  }
+
+  async syncGameSavedataInteractive(
+    gameId: string,
+    isPreLaunch = false,
+  ): Promise<boolean> {
+    const game = gamesStore.getById(gameId);
+    const title = game?.title ?? gameId;
+
+    this.syncingGameId = gameId;
+    if (isPreLaunch) {
+      this.syncDialog = {
+        gameId,
+        title,
+        phase: 'syncing',
+        isPreLaunch: true,
+        conflicts: [],
+        errorMessage: null,
+      };
+    }
+
+    try {
+      let result = await runtimeService.syncGameSavedata(gameId, 'defer');
+      this.lastSyncByGame = { ...this.lastSyncByGame, [gameId]: result };
+      if (result.restored_savedata_config) {
+        await gamesStore.refresh();
+      }
+
+      if (result.deferred_conflicts.length > 0) {
+        const choice = await new Promise<ConflictChoice>((resolve) => {
+          this.syncDialog = {
+            gameId,
+            title,
+            phase: 'conflict',
+            isPreLaunch,
+            conflicts: result.deferred_conflicts,
+            errorMessage: null,
+            resolveConflict: resolve,
+          };
+        });
+
+        if (choice === 'cancel') {
+          this.syncDialog = null;
+          return false;
+        }
+        if (choice === 'prefer_remote' || choice === 'prefer_local') {
+          this.syncDialog = {
+            gameId,
+            title,
+            phase: 'syncing',
+            isPreLaunch,
+            conflicts: [],
+            errorMessage: null,
+          };
+          result = await runtimeService.syncGameSavedata(gameId, choice);
+          this.lastSyncByGame = { ...this.lastSyncByGame, [gameId]: result };
+          if (result.restored_savedata_config) {
+            await gamesStore.refresh();
+          }
+        }
+      }
+
+      this.syncDialog = null;
+
+      const summaryParts: string[] = [];
+      if (result.uploaded.length > 0) {
+        summaryParts.push(`${result.uploaded.length} uploaded`);
+      }
+      if (result.downloaded.length > 0) {
+        summaryParts.push(`${result.downloaded.length} downloaded`);
+      }
+      if (result.deleted_local.length + result.deleted_remote.length > 0) {
+        summaryParts.push(
+          `${result.deleted_local.length + result.deleted_remote.length} removed`,
+        );
+      }
+      const msg =
+        summaryParts.length > 0
+          ? `Cloud sync complete for ${title}: ${summaryParts.join(', ')}`
+          : `Cloud saves up to date for ${title}`;
+      toast.success(msg);
+
+      return true;
+    } catch (error) {
+      const msg = String(error);
+      console.error('Savedata sync failed:', error);
+
+      if (isPreLaunch) {
+        const launchAnyway = await new Promise<boolean>((resolve) => {
+          this.syncDialog = {
+            gameId,
+            title,
+            phase: 'error',
+            isPreLaunch: true,
+            conflicts: [],
+            errorMessage: msg,
+            resolveError: resolve,
+          };
+        });
+        this.syncDialog = null;
+        return launchAnyway;
+      }
+
+      this.syncDialog = null;
+      toast.error(`Cloud sync failed: ${msg}`);
+      return false;
+    } finally {
+      if (this.syncingGameId === gameId) {
+        this.syncingGameId = null;
+      }
     }
   }
 }

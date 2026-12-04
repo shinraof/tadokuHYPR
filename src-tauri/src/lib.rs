@@ -54,6 +54,7 @@ pub fn run() {
         .manage(ShutdownToken(CancellationToken::new()))
         .manage(services::runtime::tasks::TaskManager::new())
         .manage(services::launchers::LaunchLogManager::new())
+        .manage(services::gdrive::GdriveClientState::new())
         .setup(|app| {
             info!("Starting Tadoku application");
             if let Err(e) = setup_app(app.handle()) {
@@ -164,7 +165,18 @@ pub fn run() {
             commands::config_io::export_prefix_config,
             commands::config_io::inspect_config_file,
             commands::config_io::import_game_config,
-            commands::config_io::import_prefix_config
+            commands::config_io::import_prefix_config,
+            commands::savedata::get_savedata_settings,
+            commands::savedata::set_savedata_settings,
+            commands::savedata::get_gdrive_auth_status,
+            commands::savedata::save_gdrive_credentials,
+            commands::savedata::start_gdrive_device_login,
+            commands::savedata::poll_gdrive_device_login,
+            commands::savedata::logout_gdrive,
+            commands::savedata::update_game_savedata_config,
+            commands::savedata::auto_detect_game_savedata,
+            commands::savedata::sync_game_savedata,
+            commands::savedata::reset_game_sync_manifest
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");

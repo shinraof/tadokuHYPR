@@ -15,6 +15,11 @@ class GamesStore {
   #games: Record<string, Game> = $state({});
   searchQuery: string = $state('');
   homeScrollTop: number = $state(0);
+  #preLaunchHook: ((gameId: string) => Promise<boolean>) | null = null;
+
+  registerPreLaunchHook(hook: (gameId: string) => Promise<boolean>): void {
+    this.#preLaunchHook = hook;
+  }
 
   get list(): Record<string, Game> {
     return this.#games;
@@ -213,6 +218,13 @@ class GamesStore {
   }
 
   async startGame(gameId: string): Promise<void> {
+    if (this.#preLaunchHook) {
+      const proceed = await this.#preLaunchHook(gameId);
+      if (!proceed) {
+        return;
+      }
+    }
+
     try {
       await gamesService.openGame(gameId);
     } catch (error) {

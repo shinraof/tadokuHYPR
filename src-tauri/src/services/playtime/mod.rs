@@ -224,5 +224,11 @@ impl PlaytimeService {
                 );
             }
         }
+
+        let app_clone = self.app_handle.clone();
+        let gid_clone = game_id.clone();
+        tauri::async_runtime::spawn(async move {
+            crate::services::savedata::maybe_run_post_exit_sync(app_clone, gid_clone).await;
+        });
     }
 }

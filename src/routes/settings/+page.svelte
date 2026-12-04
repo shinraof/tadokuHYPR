@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onDestroy, onMount } from 'svelte';
   import { SvelteMap } from 'svelte/reactivity';
   import { settingsStore } from '$lib/stores/settings.svelte';
   import { getVersion } from '@tauri-apps/api/app';
@@ -12,18 +12,19 @@
   } from '$lib/constants';
   import type {
     ColorSwatch,
+    DeviceCodeInfo,
     PlaytimeMode,
     PlaytimeDisplayMode,
     DiscordPresenceMode,
+    RuntimePaths,
     Theme,
   } from '$lib/types';
   import { appLogDir } from '@tauri-apps/api/path';
   import { open } from '@tauri-apps/plugin-dialog';
-  import { revealItemInDir } from '@tauri-apps/plugin-opener';
+  import { openUrl, revealItemInDir } from '@tauri-apps/plugin-opener';
   import { platform } from '@tauri-apps/plugin-os';
   import InfoNote from '$lib/components/InfoNote.svelte';
   import { runtimeStore } from '$lib/stores/runtime.svelte';
-  import type { RuntimePaths } from '$lib/types';
   import { toast } from 'svelte-sonner';
 
   const EXSTATIC_GITHUB_URL =
@@ -108,15 +109,38 @@
 
   const isLinux = $derived(platform() === 'linux');
   let refreshingDeps = $state(false);
+  let rootFolderDraft = $state<string | null>(null);
+  const effectiveRootFolder = $derived(
+    rootFolderDraft ?? runtimeStore.savedataSettings.gdrive_root_folder,
+  );
+  let clientIdDraft = $state<string | null>(null);
+  const effectiveClientId = $derived(
+    clientIdDraft ?? runtimeStore.savedataSettings.gdrive_client_id,
+  );
+  let clientSecretInput = $state('');
+  let savingGdriveCreds = $state(false);
+  let startingDeviceLogin = $state(false);
+  let deviceCodeInfo = $state<DeviceCodeInfo | null>(null);
+  let loginTaskId = $state<string | null>(null);
 
   onMount(async () => {
     appVersion = await getVersion();
+    await Promise.all([
+      runtimeStore.refreshSavedataSettings(),
+      runtimeStore.refreshGdriveAuth(),
+    ]);
     if (platform() === 'linux') {
       await Promise.all([
         runtimeStore.refreshPaths(),
         runtimeStore.refreshDependencies(),
         runtimeStore.refreshTexthookerSettings(),
       ]);
+    }
+  });
+
+  onDestroy(() => {
+    if (loginTaskId) {
+      void runtimeStore.cancelGdriveDeviceLogin(loginTaskId);
     }
   });
 
@@ -172,6 +196,82 @@
     refreshingDeps = true;
     await runtimeStore.refreshDependencies();
     refreshingDeps = false;
+  }
+
+  async function saveRootFolder(folderName: string): Promise<void> {
+    await runtimeStore.saveSavedataSettings({
+      ...runtimeStore.savedataSettings,
+      gdrive_root_folder: folderName,
+    });
+    rootFolderDraft = null;
+  }
+
+  async function saveGdriveCredentials() {
+    savingGdriveCreds = true;
+    try {
+      const status = await runtimeStore.saveGdriveCredentials(
+        effectiveClientId.trim(),
+        clientSecretInput.trim() ? clientSecretInput : null,
+      );
+      if (status) {
+        clientIdDraft = null;
+        clientSecretInput = '';
+      }
+      return status;
+    } finally {
+      savingGdriveCreds = false;
+    }
+  }
+
+  async function startDeviceLogin(): Promise<void> {
+    if (clientIdDraft !== null || clientSecretInput.trim() !== '') {
+      const saved = await saveGdriveCredentials();
+      if (!saved) return;
+    }
+    startingDeviceLogin = true;
+    const info = await runtimeStore.startGdriveDeviceLogin();
+    startingDeviceLogin = false;
+    if (!info) return;
+
+    deviceCodeInfo = info;
+    const taskId = `gdrive-login-${Date.now()}`;
+    loginTaskId = taskId;
+    try {
+      await runtimeStore.pollGdriveDeviceLogin(
+        info.device_code,
+        info.interval,
+        info.expires_in,
+        taskId,
+      );
+    } finally {
+      deviceCodeInfo = null;
+      loginTaskId = null;
+    }
+  }
+
+  async function cancelDeviceLogin(): Promise<void> {
+    if (loginTaskId) {
+      await runtimeStore.cancelGdriveDeviceLogin(loginTaskId);
+    }
+    deviceCodeInfo = null;
+    loginTaskId = null;
+  }
+
+  async function copyUserCode(code: string): Promise<void> {
+    try {
+      await navigator.clipboard.writeText(code);
+      toast.success('Verification code copied');
+    } catch (error) {
+      toast.error(`Failed to copy verification code: ${error}`);
+    }
+  }
+
+  async function openVerificationUrl(url: string): Promise<void> {
+    try {
+      await openUrl(url);
+    } catch (error) {
+      toast.error(`Failed to open browser: ${error}`);
+    }
   }
 
   function selectTheme(themeId: string): void {
@@ -882,6 +982,273 @@
       </div>
     {/if}
 
+    <div class="settings-section">
+      <div class="section-header">
+        <div class="gdrive-header-row">
+          <div>
+            <h2>Cloud Savedata Sync (Google Drive)</h2>
+            <p class="section-description">
+              Sync visual novel savedata across devices using Google Drive
+              (cross-platform)
+            </p>
+          </div>
+          {#if runtimeStore.gdriveAuth.connected}
+            <span class="gdrive-status-badge connected">
+              <i class="fa-solid fa-cloud"></i>
+              Connected{runtimeStore.gdriveAuth.account_email
+                ? ` · ${runtimeStore.gdriveAuth.account_email}`
+                : runtimeStore.gdriveAuth.account_name
+                  ? ` · ${runtimeStore.gdriveAuth.account_name}`
+                  : ''}
+            </span>
+          {:else}
+            <span class="gdrive-status-badge disconnected">Not signed in</span>
+          {/if}
+        </div>
+      </div>
+
+      <div class="switch-container">
+        <button
+          type="button"
+          class="switch"
+          class:active={runtimeStore.savedataSettings.enabled}
+          aria-label="Enable Google Drive savedata sync"
+          onclick={() =>
+            runtimeStore.saveSavedataSettings({
+              ...runtimeStore.savedataSettings,
+              enabled: !runtimeStore.savedataSettings.enabled,
+            })}
+        >
+          <span class="switch-thumb"></span>
+        </button>
+        <span class="switch-label">Enable Google Drive savedata sync</span>
+      </div>
+
+      <div class="switch-container">
+        <button
+          type="button"
+          class="switch"
+          class:active={runtimeStore.savedataSettings.auto_detect}
+          aria-label="Auto-detect savedata folders for games without configured paths"
+          onclick={() =>
+            runtimeStore.saveSavedataSettings({
+              ...runtimeStore.savedataSettings,
+              auto_detect: !runtimeStore.savedataSettings.auto_detect,
+            })}
+        >
+          <span class="switch-thumb"></span>
+        </button>
+        <span class="switch-label">
+          Auto-detect savedata folders for games without configured paths
+        </span>
+      </div>
+
+      <div class="switch-container">
+        <button
+          type="button"
+          class="switch"
+          class:active={runtimeStore.savedataSettings.sync_all_by_default}
+          aria-label="Sync all games by default"
+          onclick={() =>
+            runtimeStore.saveSavedataSettings({
+              ...runtimeStore.savedataSettings,
+              sync_all_by_default:
+                !runtimeStore.savedataSettings.sync_all_by_default,
+            })}
+        >
+          <span class="switch-thumb"></span>
+        </button>
+        <span class="switch-label">Sync all games by default</span>
+      </div>
+
+      <div class="runtime-path-item">
+        <label for="gdrive-root-folder">Google Drive Root Folder</label>
+        <div class="runtime-path-controls">
+          <input
+            id="gdrive-root-folder"
+            type="text"
+            value={effectiveRootFolder}
+            placeholder="TadokuHYPR"
+            oninput={(e) => (rootFolderDraft = e.currentTarget.value)}
+            onchange={(e) => saveRootFolder(e.currentTarget.value)}
+          />
+          {#if rootFolderDraft !== null}
+            <button
+              type="button"
+              class="path-btn"
+              onclick={() => saveRootFolder(effectiveRootFolder)}
+            >
+              Save
+            </button>
+          {/if}
+          <button
+            type="button"
+            class="path-btn secondary"
+            disabled={runtimeStore.gdriveAuth.root_folder === 'TadokuHYPR' &&
+              rootFolderDraft === null}
+            onclick={() => saveRootFolder('TadokuHYPR')}
+          >
+            TadokuHYPR
+          </button>
+          <button
+            type="button"
+            class="path-btn secondary"
+            disabled={runtimeStore.gdriveAuth.root_folder === 'LVNM' &&
+              rootFolderDraft === null}
+            onclick={() => saveRootFolder('LVNM')}
+          >
+            LVNM
+          </button>
+        </div>
+        <span class="path-effective">
+          Effective Drive root folder: {runtimeStore.gdriveAuth.root_folder} (set
+          to LVNM to reuse existing LVNM cloud saves)
+        </span>
+      </div>
+
+      <div class="gdrive-auth-block">
+        <div class="runtime-path-item">
+          <label for="gdrive-client-id">Google OAuth Client ID</label>
+          <div class="runtime-path-controls">
+            <input
+              id="gdrive-client-id"
+              type="text"
+              value={effectiveClientId}
+              placeholder="1234567890-xxxx.apps.googleusercontent.com"
+              oninput={(e) => (clientIdDraft = e.currentTarget.value)}
+            />
+          </div>
+        </div>
+
+        <div class="runtime-path-item">
+          <label for="gdrive-client-secret">Google OAuth Client Secret</label>
+          <div class="runtime-path-controls">
+            <input
+              id="gdrive-client-secret"
+              type="password"
+              bind:value={clientSecretInput}
+              placeholder={runtimeStore.gdriveAuth.has_client_secret
+                ? 'Saved securely (leave blank to keep)'
+                : 'Enter Google OAuth Client Secret'}
+            />
+            <button
+              type="button"
+              class="path-btn"
+              onclick={saveGdriveCredentials}
+              disabled={savingGdriveCreds ||
+                (!effectiveClientId.trim() && !clientSecretInput.trim())}
+            >
+              {savingGdriveCreds ? 'Saving…' : 'Save Credentials'}
+            </button>
+          </div>
+        </div>
+
+        <InfoNote>
+          Create a Google Cloud "TVs and Limited Input devices" OAuth client
+          with the Google Drive API enabled (<code>drive.file</code> scope). The
+          client secret is stored locally in <code>gdrive_auth.json</code> (with
+          <code>0600</code> permissions on Linux) and is never included in config
+          exports.
+        </InfoNote>
+
+        <div class="gdrive-account-block">
+          {#if runtimeStore.gdriveAuth.connected}
+            <div class="gdrive-connected-row">
+              <div class="gdrive-account-meta">
+                <i class="fa-solid fa-circle-check ok-icon"></i>
+                <div>
+                  <div class="gdrive-account-name">
+                    {runtimeStore.gdriveAuth.account_name ||
+                      runtimeStore.gdriveAuth.account_email ||
+                      'Signed in to Google Drive'}
+                  </div>
+                  {#if runtimeStore.gdriveAuth.account_name && runtimeStore.gdriveAuth.account_email}
+                    <div class="gdrive-account-email">
+                      {runtimeStore.gdriveAuth.account_email}
+                    </div>
+                  {/if}
+                </div>
+              </div>
+              <button
+                type="button"
+                class="path-btn secondary"
+                onclick={() => runtimeStore.logoutGdrive()}
+              >
+                <i class="fa-solid fa-right-from-bracket"></i>
+                Sign Out
+              </button>
+            </div>
+          {:else if deviceCodeInfo}
+            {@const pending = deviceCodeInfo}
+            <div class="device-code-box">
+              <div class="device-code-top">
+                <span class="device-step-label">
+                  Enter this verification code at Google:
+                </span>
+                <div class="device-code-actions">
+                  <code class="device-user-code">{pending.user_code}</code>
+                  <button
+                    type="button"
+                    class="path-btn secondary"
+                    onclick={() => copyUserCode(pending.user_code)}
+                  >
+                    <i class="fa-regular fa-copy"></i>
+                    Copy Code
+                  </button>
+                </div>
+              </div>
+              <div class="device-url-row">
+                <span class="device-url">{pending.verification_url}</span>
+                <button
+                  type="button"
+                  class="path-btn"
+                  onclick={() => openVerificationUrl(pending.verification_url)}
+                >
+                  <i class="fa-solid fa-arrow-up-right-from-square"></i>
+                  Open Verification Page
+                </button>
+              </div>
+              <div class="device-footer-row">
+                <span class="device-waiting">
+                  <i class="fa-solid fa-spinner fa-spin"></i>
+                  Waiting for Google authorization…
+                </span>
+                <button
+                  type="button"
+                  class="path-btn secondary"
+                  onclick={cancelDeviceLogin}
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          {:else}
+            <div class="gdrive-signin-row">
+              <button
+                type="button"
+                class="path-btn"
+                onclick={startDeviceLogin}
+                disabled={startingDeviceLogin ||
+                  savingGdriveCreds ||
+                  !effectiveClientId.trim() ||
+                  (!runtimeStore.gdriveAuth.has_client_secret &&
+                    !clientSecretInput.trim())}
+              >
+                <i
+                  class={startingDeviceLogin
+                    ? 'fa-solid fa-spinner fa-spin'
+                    : 'fa-solid fa-right-to-bracket'}
+                ></i>
+                {startingDeviceLogin
+                  ? 'Starting sign-in…'
+                  : 'Sign in with Google'}
+              </button>
+            </div>
+          {/if}
+        </div>
+      </div>
+    </div>
+
     <div class="settings-section danger-section">
       <div class="section-header">
         <h2>Reset Settings</h2>
@@ -1549,10 +1916,18 @@
     cursor: pointer;
     transition: filter 0.2s ease;
     white-space: nowrap;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
   }
 
-  .path-btn:hover {
+  .path-btn:hover:not(:disabled) {
     filter: brightness(1.08);
+  }
+
+  .path-btn:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
   }
 
   .path-btn.secondary {
@@ -1675,5 +2050,145 @@
 
   .runtime-path-controls input.delay-input {
     flex: 0 0 110px;
+  }
+
+  .gdrive-header-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 1rem;
+    flex-wrap: wrap;
+  }
+
+  .gdrive-status-badge {
+    font-size: 0.78rem;
+    font-weight: 600;
+    padding: 0.25rem 0.7rem;
+    border-radius: 999px;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    white-space: nowrap;
+  }
+
+  .gdrive-status-badge.connected {
+    background: rgba(158, 206, 106, 0.14);
+    color: #9ece6a;
+    border: 1px solid rgba(158, 206, 106, 0.32);
+  }
+
+  .gdrive-status-badge.disconnected {
+    background: rgba(255, 255, 255, 0.06);
+    color: var(--secondary-text);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+  }
+
+  .gdrive-auth-block {
+    display: flex;
+    flex-direction: column;
+    gap: 0.9rem;
+    padding-top: 0.75rem;
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
+  }
+
+  .gdrive-account-block {
+    padding-top: 0.35rem;
+  }
+
+  .gdrive-connected-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 1rem;
+    flex-wrap: wrap;
+    padding: 0.75rem 0.95rem;
+    border-radius: var(--small-radius);
+    background: rgba(255, 255, 255, 0.03);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+  }
+
+  .gdrive-account-meta {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+  }
+
+  .ok-icon {
+    color: #9ece6a;
+    font-size: 1.15rem;
+  }
+
+  .gdrive-account-name {
+    font-size: 0.92rem;
+    font-weight: 600;
+    color: var(--main-text);
+  }
+
+  .gdrive-account-email {
+    font-size: 0.8rem;
+    color: var(--secondary-text);
+  }
+
+  .device-code-box {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    padding: 0.9rem 1rem;
+    border-radius: var(--small-radius);
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+  }
+
+  .device-code-top,
+  .device-url-row,
+  .device-footer-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+  }
+
+  .device-step-label {
+    font-size: 0.86rem;
+    color: var(--main-text);
+  }
+
+  .device-code-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+  }
+
+  .device-user-code {
+    font-family: 'SF Mono', 'Monaco', 'Cascadia Code', 'Courier New', monospace;
+    font-size: 1.15rem;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    padding: 0.3rem 0.65rem;
+    border-radius: 6px;
+    background: rgba(0, 0, 0, 0.28);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    color: var(--main-text);
+  }
+
+  .device-url {
+    font-family: 'SF Mono', 'Monaco', 'Cascadia Code', 'Courier New', monospace;
+    font-size: 0.82rem;
+    color: var(--secondary-text);
+    word-break: break-all;
+  }
+
+  .device-waiting {
+    font-size: 0.84rem;
+    color: var(--secondary-text);
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+  }
+
+  .gdrive-signin-row {
+    display: flex;
+    align-items: center;
   }
 </style>

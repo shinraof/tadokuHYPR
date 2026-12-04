@@ -1,14 +1,19 @@
 import type {
   CodecInfo,
   ConfigImportPreview,
+  ConflictResolution,
   CreatePrefixRequest,
   DetectedRegistryKey,
+  DetectedSavedataCandidate,
+  DeviceCodeInfo,
   EditPrefixRequest,
   EmulatorsSettings,
   EnvPreset,
   ExportFormat,
   ExportSummary,
+  GameSavedataConfig,
   GamescopeConfig,
+  GdriveAuthStatus,
   ImportGameConfigRequest,
   ImportGameConfigResult,
   ImportPrefixConfigRequest,
@@ -24,6 +29,8 @@ import type {
   RunnerRelease,
   RunnerSource,
   RuntimePaths,
+  SavedataSettings,
+  SavedataSyncResult,
   SystemDependencyStatus,
   TexthookerLaunchResult,
   TexthookerSettings,
@@ -285,4 +292,74 @@ export async function fetchVnById(
   vnId: string,
 ): Promise<VndbLookupResult | null> {
   return invoke('fetch_vn_by_id', { vnId });
+}
+
+export async function getSavedataSettings(): Promise<SavedataSettings> {
+  return invoke('get_savedata_settings');
+}
+
+export async function setSavedataSettings(
+  savedata: SavedataSettings,
+): Promise<SavedataSettings> {
+  return invoke('set_savedata_settings', { savedata });
+}
+
+export async function getGdriveAuthStatus(): Promise<GdriveAuthStatus> {
+  return invoke('get_gdrive_auth_status');
+}
+
+export async function saveGdriveCredentials(
+  clientId: string,
+  clientSecret: string | null,
+): Promise<GdriveAuthStatus> {
+  return invoke('save_gdrive_credentials', {
+    clientId,
+    clientSecret,
+  });
+}
+
+export async function startGdriveDeviceLogin(): Promise<DeviceCodeInfo> {
+  return invoke('start_gdrive_device_login');
+}
+
+export async function pollGdriveDeviceLogin(
+  deviceCode: string,
+  intervalSecs: number,
+  expiresInSecs: number,
+  taskId: string,
+): Promise<GdriveAuthStatus> {
+  return invoke('poll_gdrive_device_login', {
+    deviceCode,
+    intervalSecs,
+    expiresInSecs,
+    taskId,
+  });
+}
+
+export async function logoutGdrive(): Promise<GdriveAuthStatus> {
+  return invoke('logout_gdrive');
+}
+
+export async function updateGameSavedataConfig(
+  gameId: string,
+  savedata: GameSavedataConfig,
+): Promise<void> {
+  return invoke('update_game_savedata_config', { gameId, savedata });
+}
+
+export async function autoDetectGameSavedata(
+  gameId: string,
+): Promise<DetectedSavedataCandidate[]> {
+  return invoke('auto_detect_game_savedata', { gameId });
+}
+
+export async function syncGameSavedata(
+  gameId: string,
+  conflictResolution: ConflictResolution = 'defer',
+): Promise<SavedataSyncResult> {
+  return invoke('sync_game_savedata', { gameId, conflictResolution });
+}
+
+export async function resetGameSyncManifest(gameId: string): Promise<void> {
+  return invoke('reset_game_sync_manifest', { gameId });
 }

@@ -5,6 +5,7 @@
   import CharactersTab from './CharactersTab.svelte';
   import NotesTab from './NotesTab.svelte';
   import LaunchConfigTab from './LaunchConfigTab.svelte';
+  import SavedataTab from './SavedataTab.svelte';
   import type { Novel, Tab } from '$lib/types';
 
   type Props = {
@@ -112,6 +113,8 @@
       />
     {:else if selectedTab == 'launch'}
       <LaunchConfigTab {novel} {playing} {onStopGame} />
+    {:else if selectedTab == 'savedata'}
+      <SavedataTab {novel} />
     {/if}
   </div>
 </div>
