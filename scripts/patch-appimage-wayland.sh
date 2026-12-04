@@ -60,6 +60,9 @@ WRAPPER
 
 chmod +x "$APPDIR/AppRun"
 
+# Newer appimagetool builds reject AppDir directories with mode 0700.
+chmod -R a+rX "$APPDIR"
+
 # Repackage. appimagetool must be on PATH (installed in the CI step below).
 OUTPUT="$(basename "$APPIMAGE")"
 rm -f "$WORKDIR/$OUTPUT"
