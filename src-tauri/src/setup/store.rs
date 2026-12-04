@@ -8,7 +8,7 @@ use tauri::path::BaseDirectory;
 use tauri::{AppHandle, Manager};
 use tauri_plugin_store::StoreExt;
 
-const CURRENT_VERSION: u32 = 1;
+const CURRENT_VERSION: u32 = 2;
 const VERSION_KEY: &str = "schemaVersion";
 const STORE_FILENAME: &str = "store.json";
 
@@ -97,7 +97,9 @@ fn run_migrations(store: &Store, from: u32) -> Result<()> {
     if from < 1 {
         v0_to_v1(store)?;
     }
-    // if from < 2 { v1_to_v2(app_handle, store)?; }
+    if from < 2 {
+        v1_to_v2(store)?;
+    }
     Ok(())
 }
 
@@ -206,5 +208,63 @@ fn v0_to_v1(store: &Store) -> Result<()> {
     }
 
     info!("Migration v0 -> v1 complete");
+    Ok(())
+}
+
+fn v1_to_v2(store: &Store) -> Result<()> {
+    info!("Running migration v1 -> v2");
+
+    let mut binding = match store.get("gamesData") {
+        Some(data) => data.clone(),
+        None => {
+            info!("No gamesData found, skipping v1->v2 migration");
+            return Ok(());
+        }
+    };
+
+    let games = binding
+        .as_object_mut()
+        .context("Failed to get gamesData as an object from store")?;
+
+    let default_game_val =
+        serde_json::to_value(Game::default()).context("Failed to serialize default Game struct")?;
+    let default_game = default_game_val
+        .as_object()
+        .context("Failed to get default Game as an object")?;
+
+    let mut updated_games = 0;
+    let mut updated_fields = 0;
+
+    for (game_id, game_value) in games.iter_mut() {
+        let game = game_value
+            .as_object_mut()
+            .context(format!("Failed to get game {} as an object", game_id))?;
+
+        let mut game_updated = false;
+        for (k, v) in default_game {
+            if !game.contains_key(k) {
+                game.insert(k.clone(), v.clone());
+                game_updated = true;
+                updated_fields += 1;
+            }
+        }
+
+        if game_updated {
+            updated_games += 1;
+        }
+    }
+
+    if updated_games > 0 {
+        store.set("gamesData", binding);
+        store
+            .save()
+            .context("Failed to save v2 migrated games data to store")?;
+        info!(
+            "Migration v1 -> v2 updated {} games with {} fields",
+            updated_games, updated_fields
+        );
+    }
+
+    info!("Migration v1 -> v2 complete");
     Ok(())
 }

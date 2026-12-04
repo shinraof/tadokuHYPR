@@ -18,8 +18,12 @@
     Theme,
   } from '$lib/types';
   import { appLogDir } from '@tauri-apps/api/path';
+  import { open } from '@tauri-apps/plugin-dialog';
   import { revealItemInDir } from '@tauri-apps/plugin-opener';
+  import { platform } from '@tauri-apps/plugin-os';
   import InfoNote from '$lib/components/InfoNote.svelte';
+  import { runtimeStore } from '$lib/stores/runtime.svelte';
+  import type { RuntimePaths } from '$lib/types';
   import { toast } from 'svelte-sonner';
 
   const EXSTATIC_GITHUB_URL =
@@ -102,9 +106,58 @@
       : themeMap.get(selectedTheme)?.primary || THEMES[0]?.primary || '#1e88e5',
   );
 
+  const isLinux = $derived(platform() === 'linux');
+  let refreshingDeps = $state(false);
+
   onMount(async () => {
     appVersion = await getVersion();
+    if (platform() === 'linux') {
+      await Promise.all([
+        runtimeStore.refreshPaths(),
+        runtimeStore.refreshDependencies(),
+      ]);
+    }
   });
+
+  async function browseRuntimeDir(
+    field: keyof RuntimePaths,
+    title: string,
+  ): Promise<void> {
+    const selected = await open({
+      multiple: false,
+      directory: true,
+      title,
+    });
+    if (typeof selected === 'string' && selected) {
+      await runtimeStore.saveRuntimePaths({
+        ...runtimeStore.runtimePaths,
+        [field]: selected,
+      });
+    }
+  }
+
+  async function resetRuntimeDir(field: keyof RuntimePaths): Promise<void> {
+    await runtimeStore.saveRuntimePaths({
+      ...runtimeStore.runtimePaths,
+      [field]: '',
+    });
+  }
+
+  async function updateRuntimeDir(
+    field: keyof RuntimePaths,
+    value: string,
+  ): Promise<void> {
+    await runtimeStore.saveRuntimePaths({
+      ...runtimeStore.runtimePaths,
+      [field]: value,
+    });
+  }
+
+  async function refreshDependencies(): Promise<void> {
+    refreshingDeps = true;
+    await runtimeStore.refreshDependencies();
+    refreshingDeps = false;
+  }
 
   function selectTheme(themeId: string): void {
     requestAnimationFrame(() => {
@@ -481,6 +534,202 @@
         </button>
       </div>
     </div>
+
+    {#if isLinux}
+      <div class="settings-section">
+        <div class="section-header">
+          <h2>Linux Runtime &amp; Paths</h2>
+          <p class="section-description">
+            Configure runner/prefix directories and inspect Linux VN runtime
+            dependencies
+          </p>
+        </div>
+
+        <div class="runtime-paths-list">
+          <div class="runtime-path-item">
+            <label for="wine-runners-dir">Wine Runners Directory</label>
+            <div class="runtime-path-controls">
+              <input
+                id="wine-runners-dir"
+                type="text"
+                value={runtimeStore.runtimePaths.wine_runners_dir}
+                placeholder={runtimeStore.resolvedPaths?.wine_runners_dir ||
+                  'Default'}
+                onchange={(e) =>
+                  updateRuntimeDir('wine_runners_dir', e.currentTarget.value)}
+              />
+              <button
+                class="path-btn"
+                onclick={() =>
+                  browseRuntimeDir(
+                    'wine_runners_dir',
+                    'Select Wine Runners Directory',
+                  )}
+              >
+                Browse
+              </button>
+              {#if runtimeStore.runtimePaths.wine_runners_dir}
+                <button
+                  class="path-btn secondary"
+                  onclick={() => resetRuntimeDir('wine_runners_dir')}
+                >
+                  Reset
+                </button>
+              {/if}
+            </div>
+            {#if runtimeStore.resolvedPaths}
+              <span class="path-effective">
+                Effective: {runtimeStore.resolvedPaths.wine_runners_dir}
+              </span>
+            {/if}
+          </div>
+
+          <div class="runtime-path-item">
+            <label for="proton-runners-dir">Proton Runners Directory</label>
+            <div class="runtime-path-controls">
+              <input
+                id="proton-runners-dir"
+                type="text"
+                value={runtimeStore.runtimePaths.proton_runners_dir}
+                placeholder={runtimeStore.resolvedPaths?.proton_runners_dir ||
+                  'Default'}
+                onchange={(e) =>
+                  updateRuntimeDir('proton_runners_dir', e.currentTarget.value)}
+              />
+              <button
+                class="path-btn"
+                onclick={() =>
+                  browseRuntimeDir(
+                    'proton_runners_dir',
+                    'Select Proton Runners Directory',
+                  )}
+              >
+                Browse
+              </button>
+              {#if runtimeStore.runtimePaths.proton_runners_dir}
+                <button
+                  class="path-btn secondary"
+                  onclick={() => resetRuntimeDir('proton_runners_dir')}
+                >
+                  Reset
+                </button>
+              {/if}
+            </div>
+            {#if runtimeStore.resolvedPaths}
+              <span class="path-effective">
+                Effective: {runtimeStore.resolvedPaths.proton_runners_dir}
+              </span>
+            {/if}
+          </div>
+
+          <div class="runtime-path-item">
+            <label for="prefixes-dir">Prefixes Directory</label>
+            <div class="runtime-path-controls">
+              <input
+                id="prefixes-dir"
+                type="text"
+                value={runtimeStore.runtimePaths.prefixes_dir}
+                placeholder={runtimeStore.resolvedPaths?.prefixes_dir ||
+                  'Default'}
+                onchange={(e) =>
+                  updateRuntimeDir('prefixes_dir', e.currentTarget.value)}
+              />
+              <button
+                class="path-btn"
+                onclick={() =>
+                  browseRuntimeDir('prefixes_dir', 'Select Prefixes Directory')}
+              >
+                Browse
+              </button>
+              {#if runtimeStore.runtimePaths.prefixes_dir}
+                <button
+                  class="path-btn secondary"
+                  onclick={() => resetRuntimeDir('prefixes_dir')}
+                >
+                  Reset
+                </button>
+              {/if}
+            </div>
+            {#if runtimeStore.resolvedPaths}
+              <span class="path-effective">
+                Effective: {runtimeStore.resolvedPaths.prefixes_dir}
+              </span>
+            {/if}
+          </div>
+
+          <div class="runtime-path-item">
+            <label for="font-folder">System Fonts Folder (for symlinking)</label
+            >
+            <div class="runtime-path-controls">
+              <input
+                id="font-folder"
+                type="text"
+                value={runtimeStore.runtimePaths.font_folder}
+                placeholder="Not configured (optional)"
+                onchange={(e) =>
+                  updateRuntimeDir('font_folder', e.currentTarget.value)}
+              />
+              <button
+                class="path-btn"
+                onclick={() =>
+                  browseRuntimeDir('font_folder', 'Select Japanese Font Folder')}
+              >
+                Browse
+              </button>
+              {#if runtimeStore.runtimePaths.font_folder}
+                <button
+                  class="path-btn secondary"
+                  onclick={() => resetRuntimeDir('font_folder')}
+                >
+                  Reset
+                </button>
+              {/if}
+            </div>
+          </div>
+        </div>
+
+        <div class="deps-block">
+          <div class="deps-header">
+            <div class="deps-title-wrap">
+              <h3>System Dependencies</h3>
+              {#if runtimeStore.dependencies?.is_hyprland}
+                <span class="hypr-badge">Hyprland detected</span>
+              {/if}
+            </div>
+            <button
+              class="reset-link"
+              onclick={refreshDependencies}
+              disabled={refreshingDeps}
+            >
+              {refreshingDeps ? 'Checking...' : 'Refresh checks'}
+            </button>
+          </div>
+
+          {#if runtimeStore.dependencies}
+            <div class="deps-grid">
+              {#each runtimeStore.dependencies.dependencies as dep (dep.name)}
+                <div class="dep-card">
+                  <div class="dep-top">
+                    <span class="dep-name">{dep.name}</span>
+                    <span
+                      class="dep-status"
+                      class:available={dep.available}
+                      class:missing={!dep.available}
+                    >
+                      {dep.available ? 'Available' : 'Missing'}
+                    </span>
+                  </div>
+                  <p class="dep-desc">{dep.required_for}</p>
+                  {#if dep.path}
+                    <span class="dep-path" title={dep.path}>{dep.path}</span>
+                  {/if}
+                </div>
+              {/each}
+            </div>
+          {/if}
+        </div>
+      </div>
+    {/if}
 
     <div class="settings-section danger-section">
       <div class="section-header">
@@ -1095,5 +1344,181 @@
 
   .reset-button:hover {
     filter: brightness(0.9);
+  }
+
+  .runtime-paths-list {
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+  }
+
+  .runtime-path-item {
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+  }
+
+  .runtime-path-item label {
+    font-size: 0.875rem;
+    font-weight: 500;
+    color: var(--main-text);
+    opacity: 0.9;
+  }
+
+  .runtime-path-controls {
+    display: flex;
+    gap: 0.5rem;
+    align-items: center;
+  }
+
+  .runtime-path-controls input {
+    flex: 1;
+    background-color: rgba(255, 255, 255, 0.03);
+    border: 1.5px solid rgba(255, 255, 255, 0.12);
+    border-radius: 8px;
+    padding: 0.5rem 0.75rem;
+    color: var(--main-text);
+    font-size: 0.85rem;
+    font-family: 'SF Mono', 'Monaco', 'Cascadia Code', 'Courier New', monospace;
+  }
+
+  .runtime-path-controls input:focus {
+    outline: none;
+    border-color: var(--primary);
+  }
+
+  .path-btn {
+    background: var(--primary);
+    color: #fff;
+    border: none;
+    border-radius: 8px;
+    padding: 0.52rem 0.9rem;
+    font-size: 0.85rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: filter 0.2s ease;
+    white-space: nowrap;
+  }
+
+  .path-btn:hover {
+    filter: brightness(1.08);
+  }
+
+  .path-btn.secondary {
+    background: rgba(255, 255, 255, 0.07);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    color: var(--main-text);
+  }
+
+  .path-effective {
+    font-size: 0.76rem;
+    color: var(--secondary-text);
+    opacity: 0.75;
+    font-family: 'SF Mono', 'Monaco', 'Cascadia Code', 'Courier New', monospace;
+    word-break: break-all;
+  }
+
+  .deps-block {
+    display: flex;
+    flex-direction: column;
+    gap: 0.875rem;
+    padding-top: 1rem;
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
+  }
+
+  .deps-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 1rem;
+  }
+
+  .deps-title-wrap {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+  }
+
+  .deps-header h3 {
+    font-size: 1rem;
+    font-weight: 600;
+    margin: 0;
+    color: var(--main-text);
+    opacity: 0.9;
+  }
+
+  .hypr-badge {
+    font-size: 0.74rem;
+    font-weight: 600;
+    padding: 0.15rem 0.55rem;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--primary) 20%, transparent);
+    color: var(--primary);
+    border: 1px solid color-mix(in srgb, var(--primary) 40%, transparent);
+  }
+
+  .deps-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+    gap: 0.75rem;
+  }
+
+  .dep-card {
+    background: rgba(255, 255, 255, 0.03);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 8px;
+    padding: 0.75rem 0.9rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+  }
+
+  .dep-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.5rem;
+  }
+
+  .dep-name {
+    font-size: 0.88rem;
+    font-weight: 600;
+    color: var(--main-text);
+  }
+
+  .dep-status {
+    font-size: 0.72rem;
+    font-weight: 600;
+    padding: 0.12rem 0.45rem;
+    border-radius: 999px;
+  }
+
+  .dep-status.available {
+    background: rgba(158, 206, 106, 0.16);
+    color: #9ece6a;
+    border: 1px solid rgba(158, 206, 106, 0.35);
+  }
+
+  .dep-status.missing {
+    background: rgba(224, 175, 104, 0.16);
+    color: #e0af68;
+    border: 1px solid rgba(224, 175, 104, 0.35);
+  }
+
+  .dep-desc {
+    margin: 0;
+    font-size: 0.76rem;
+    color: var(--secondary-text);
+    line-height: 1.35;
+  }
+
+  .dep-path {
+    font-family: 'SF Mono', 'Monaco', 'Cascadia Code', 'Courier New', monospace;
+    font-size: 0.72rem;
+    color: var(--secondary-text);
+    opacity: 0.7;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 </style>

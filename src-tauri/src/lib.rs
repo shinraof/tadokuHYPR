@@ -52,6 +52,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(prevent_default())
         .manage(ShutdownToken(CancellationToken::new()))
+        .manage(services::runtime::tasks::TaskManager::new())
         .setup(|app| {
             info!("Starting Tadoku application");
             if let Err(e) = setup_app(app.handle()) {
@@ -120,7 +121,16 @@ pub fn run() {
             commands::storage::set_minimize_to_tray_on_close,
             commands::opener::open_game,
             commands::opener::close_game,
-            commands::opener::get_active_windows
+            commands::opener::get_active_windows,
+            commands::runtime::get_system_dependencies,
+            commands::runtime::get_runtime_paths,
+            commands::runtime::get_resolved_runtime_paths,
+            commands::runtime::set_runtime_paths,
+            commands::runtime::list_installed_runners,
+            commands::runtime::fetch_runner_releases,
+            commands::runtime::download_runner,
+            commands::runtime::delete_runner,
+            commands::runtime::cancel_runtime_task
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");

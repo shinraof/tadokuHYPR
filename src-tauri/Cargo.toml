@@ -37,7 +37,7 @@ tauri-plugin-prevent-default = "1.0.2"
 x-win = "3.0.0"
 tungstenite = "0.17"
 tokio-tungstenite = "*"
-tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "time"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "time", "process", "fs", "io-util", "sync"] }
 futures-util = "0.3"
 tauri-plugin-log = "2"
 log = "0.4.27"
@@ -47,6 +47,12 @@ tokio-util = "0.7.18"
 anyhow = "1.0.102"
 dunce = "1.0.5"
 shell-words = "1.1.1"
+tar = "0.4"
+flate2 = "1"
+xz2 = "0.1"
+sha2 = "0.10"
+dirs = "6"
+uuid = { version = "1", features = ["v4"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-icons = "0.1.1"

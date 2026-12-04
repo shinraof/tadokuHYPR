@@ -47,6 +47,8 @@ export interface Game extends GameDto {
   chars_read: number;
   /** Total character count from Jiten API (pre-fetched at startup) */
   jiten_char_count: Fetchable<number>;
+  launch_config?: GameLaunchConfig;
+  savedata?: GameSavedataConfig;
 }
 
 export interface Options {
@@ -106,3 +108,167 @@ export type Tab = {
   disabled: boolean;
   loading: boolean;
 };
+
+export interface RuntimePaths {
+  wine_runners_dir: string;
+  proton_runners_dir: string;
+  prefixes_dir: string;
+  font_folder: string;
+}
+
+export interface ResolvedRuntimePaths {
+  wine_runners_dir: string;
+  proton_runners_dir: string;
+  prefixes_dir: string;
+  codecs_cache_dir: string;
+  dxvk_cache_dir: string;
+  font_folder: string;
+}
+
+export interface DependencyCheck {
+  name: string;
+  available: boolean;
+  path: string | null;
+  required_for: string;
+}
+
+export interface SystemDependencyStatus {
+  dependencies: DependencyCheck[];
+  is_linux: boolean;
+  is_hyprland: boolean;
+}
+
+export type RunnerSource =
+  | 'proton_ge'
+  | 'proton_salkim'
+  | 'proton_cachyos'
+  | 'wine_kron4ek';
+
+export type RunnerKind = 'proton' | 'wine';
+
+export type ArchiveFormat = 'tar_gz' | 'tar_xz';
+
+export interface RunnerAssetVariant {
+  id: string;
+  label: string;
+  asset_name: string;
+  download_url: string;
+  size_bytes: number;
+  format: ArchiveFormat;
+  checksum_url: string | null;
+  checksum_kind: 'sha512_file' | 'sha256_manifest' | null;
+}
+
+export interface RunnerRelease {
+  source: RunnerSource;
+  kind: RunnerKind;
+  tag: string;
+  name: string;
+  published_at: string;
+  prerelease: boolean;
+  html_url: string;
+  variants: RunnerAssetVariant[];
+}
+
+export interface InstalledRunner {
+  name: string;
+  path: string;
+  kind: RunnerKind;
+  source_hint: RunnerSource | null;
+  is_wow64: boolean;
+  used_by_prefixes: string[];
+}
+
+export interface RuntimeTaskStarted {
+  task_id: string;
+  title: string;
+  steps: string[];
+}
+
+export interface RuntimeTaskProgress {
+  task_id: string;
+  step_index: number;
+  step_label: string;
+  percent: number;
+  detail: string;
+}
+
+export interface RuntimeTaskLog {
+  task_id: string;
+  level: string;
+  line: string;
+}
+
+export interface RuntimeTaskFinished {
+  task_id: string;
+  success: boolean;
+  error: string | null;
+}
+
+export type EmulatorPlatform =
+  | 'psx'
+  | 'ps2'
+  | 'ps3'
+  | 'psp'
+  | 'switch'
+  | 'pc98';
+
+export type LaunchTarget =
+  | { type: 'native' }
+  | { type: 'prefix'; value: string }
+  | { type: 'emulator'; value: EmulatorPlatform };
+
+export interface GamescopeConfig {
+  enabled: boolean;
+  parameters: string;
+}
+
+export interface Pc98Overrides {
+  model: string;
+  base_clock: string;
+  cpu_multiplier: string;
+  ram_size: string;
+  sound_board: string;
+  gdc: string;
+}
+
+export interface GameLaunchConfig {
+  target: LaunchTarget;
+  env_vars: Record<string, string>;
+  dll_overrides: Record<string, string>;
+  args: string;
+  pre_launch_args: string;
+  gamescope: GamescopeConfig;
+  umu_gameid: string;
+  umu_store: string;
+  disable_network: boolean;
+  pre_launch_script: string;
+  pre_launch_script_wait: boolean;
+  exit_script: string;
+  registry_key: string;
+  pc98: Pc98Overrides;
+  texthooker_override: string | null;
+}
+
+export type SavedataMode = 'folders' | 'files';
+
+export interface SavedataFolder {
+  path: string;
+  excluded: string[];
+  source_id: string;
+}
+
+export interface SavedataFileGroup {
+  root: string;
+  files: string[];
+  source_id: string;
+}
+
+export interface GameSavedataConfig {
+  version: number;
+  mode: SavedataMode;
+  folders: SavedataFolder[];
+  file_groups: SavedataFileGroup[];
+  gdrive_enabled: boolean;
+  gdrive_folder_name: string | null;
+}
