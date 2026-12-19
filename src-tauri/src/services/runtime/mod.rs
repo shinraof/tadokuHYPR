@@ -68,12 +68,18 @@ pub fn resolve_runtime_paths(
     })
 }
 
-#[allow(dead_code)]
-pub fn clean_env() -> HashMap<String, String> {
-    let mut env: HashMap<String, String> = std::env::vars().collect();
+fn clean_env_from(mut env: HashMap<String, String>) -> HashMap<String, String> {
+    let appdir = env
+        .get("APPDIR")
+        .map(|s| s.trim_end_matches('/').to_string())
+        .filter(|s| !s.is_empty());
+    let appimage_gtk_theme = env.get("APPIMAGE_GTK_THEME").cloned();
+    let is_flatpak = env.contains_key("FLATPAK_ID");
+
     for key in [
         "APPDIR",
         "APPIMAGE",
+        "APPIMAGE_GTK_THEME",
         "ARGV0",
         "OWD",
         "DESKTOP_STARTUP_ID",
@@ -82,11 +88,98 @@ pub fn clean_env() -> HashMap<String, String> {
         env.remove(key);
     }
 
-    if std::env::var_os("FLATPAK_ID").is_none() {
+    if !is_flatpak {
         env.remove("LD_LIBRARY_PATH");
     }
 
+    if let Some(appdir) = appdir {
+        let appdir_prefix = format!("{}/", appdir);
+        let is_in_appdir = |s: &str| s == appdir.as_str() || s.starts_with(appdir_prefix.as_str());
+
+        if let Some(ld_preload) = env.get("LD_PRELOAD").cloned() {
+            let trimmed = ld_preload.trim();
+            if trimmed.starts_with("/usr/lib") && trimmed.ends_with("/libwayland-client.so.0") {
+                env.remove("LD_PRELOAD");
+            } else {
+                let sep = if ld_preload.contains(':') { ':' } else { ' ' };
+                let parts: Vec<&str> = if sep == ':' {
+                    ld_preload.split(':').collect()
+                } else {
+                    ld_preload.split_whitespace().collect()
+                };
+                if parts.iter().any(|p| is_in_appdir(p.trim())) {
+                    let filtered: Vec<&str> = parts
+                        .into_iter()
+                        .map(str::trim)
+                        .filter(|p| !p.is_empty() && !is_in_appdir(p))
+                        .collect();
+                    if filtered.is_empty() {
+                        env.remove("LD_PRELOAD");
+                    } else {
+                        env.insert("LD_PRELOAD".to_string(), filtered.join(&sep.to_string()));
+                    }
+                }
+            }
+        }
+
+        if env.get("GDK_BACKEND").map(String::as_str) == Some("x11") {
+            env.remove("GDK_BACKEND");
+        }
+
+        if let Some(gtk_theme) = env.get("GTK_THEME") {
+            if gtk_theme.starts_with("Adwaita:")
+                || appimage_gtk_theme.as_deref() == Some(gtk_theme.as_str())
+            {
+                env.remove("GTK_THEME");
+            }
+        }
+
+        env.remove("GST_REGISTRY_REUSE_PLUGIN_SCANNER");
+
+        for key in [
+            "PATH",
+            "XDG_DATA_DIRS",
+            "XDG_CONFIG_DIRS",
+            "GI_TYPELIB_PATH",
+            "GIO_EXTRA_MODULES",
+            "GTK_PATH",
+            "GSETTINGS_SCHEMA_DIR",
+            "GST_PLUGIN_PATH",
+            "GST_PLUGIN_PATH_1_0",
+            "GST_PLUGIN_SYSTEM_PATH",
+            "GST_PLUGIN_SYSTEM_PATH_1_0",
+            "GST_PLUGIN_SYSTEM_PATH_0_10",
+            "QT_PLUGIN_PATH",
+            "QML2_IMPORT_PATH",
+            "PYTHONPATH",
+            "PERLLIB",
+            "LD_LIBRARY_PATH",
+        ] {
+            if let Some(val) = env.get(key).cloned() {
+                let parts: Vec<&str> = val.split(':').collect();
+                if parts.iter().any(|p| is_in_appdir(p)) {
+                    let filtered: Vec<&str> = parts
+                        .into_iter()
+                        .filter(|p| !p.is_empty() && !is_in_appdir(p))
+                        .collect();
+                    if filtered.is_empty() {
+                        env.remove(key);
+                    } else {
+                        env.insert(key.to_string(), filtered.join(":"));
+                    }
+                }
+            }
+        }
+
+        env.retain(|_, v| !is_in_appdir(v));
+    }
+
     env
+}
+
+#[allow(dead_code)]
+pub fn clean_env() -> HashMap<String, String> {
+    clean_env_from(std::env::vars().collect())
 }
 
 #[derive(Serialize, Debug, Clone)]
@@ -238,4 +331,110 @@ pub fn is_dir_non_empty(path: &Path) -> bool {
     std::fs::read_dir(path)
         .map(|mut it| it.next().is_some())
         .unwrap_or(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clean_env_strips_appimage_pollution_and_preserves_host_vars() {
+        let appdir = "/tmp/.mount_TadokuXYZ";
+        let input: HashMap<String, String> = [
+            ("APPDIR", appdir),
+            ("APPIMAGE", "/home/user/Tadoku.AppImage"),
+            ("APPIMAGE_GTK_THEME", "Breeze:dark"),
+            ("ARGV0", "/home/user/Tadoku.AppImage"),
+            ("OWD", "/home/user"),
+            ("DESKTOP_STARTUP_ID", "startup-123"),
+            ("XDG_ACTIVATION_TOKEN", "token-456"),
+            ("LD_LIBRARY_PATH", "/tmp/.mount_TadokuXYZ/usr/lib:/usr/lib"),
+            ("LD_PRELOAD", "/usr/lib/libwayland-client.so.0"),
+            ("GDK_BACKEND", "x11"),
+            ("GTK_THEME", "Adwaita:dark"),
+            ("GTK_DATA_PREFIX", "/tmp/.mount_TadokuXYZ"),
+            ("GTK_EXE_PREFIX", "/tmp/.mount_TadokuXYZ/usr"),
+            ("GTK_IM_MODULE_FILE", "/tmp/.mount_TadokuXYZ/usr/lib/gtk-3.0/immodules.cache"),
+            ("GDK_PIXBUF_MODULE_FILE", "/tmp/.mount_TadokuXYZ/usr/lib/gdk-pixbuf-2.0/loaders.cache"),
+            ("GST_REGISTRY_REUSE_PLUGIN_SCANNER", "no"),
+            ("GST_PLUGIN_SCANNER_1_0", "/tmp/.mount_TadokuXYZ/usr/lib/gstreamer-1.0/gst-plugin-scanner"),
+            ("GST_PTP_HELPER_1_0", "/tmp/.mount_TadokuXYZ/usr/lib/gstreamer-1.0/gst-ptp-helper"),
+            ("GST_PLUGIN_SCANNER_0_10", "/tmp/.mount_TadokuXYZ/usr/lib/gstreamer-0.10/gst-plugin-scanner"),
+            ("GST_PTP_HELPER_0_10", "/tmp/.mount_TadokuXYZ/usr/lib/gstreamer-0.10/gst-ptp-helper"),
+            ("XDG_DATA_DIRS", "/tmp/.mount_TadokuXYZ/usr/share:/usr/local/share:/usr/share"),
+            ("GI_TYPELIB_PATH", "/tmp/.mount_TadokuXYZ/usr/lib/girepository-1.0"),
+            ("PATH", "/tmp/.mount_TadokuXYZ/usr/bin:/usr/local/bin:/usr/bin"),
+            ("WAYLAND_DISPLAY", "wayland-1"),
+            ("DISPLAY", ":0"),
+            ("HOME", "/home/user"),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect();
+
+        let cleaned = clean_env_from(input);
+
+        for removed in [
+            "APPDIR",
+            "APPIMAGE",
+            "APPIMAGE_GTK_THEME",
+            "ARGV0",
+            "OWD",
+            "DESKTOP_STARTUP_ID",
+            "XDG_ACTIVATION_TOKEN",
+            "LD_LIBRARY_PATH",
+            "LD_PRELOAD",
+            "GDK_BACKEND",
+            "GTK_THEME",
+            "GTK_DATA_PREFIX",
+            "GTK_EXE_PREFIX",
+            "GTK_IM_MODULE_FILE",
+            "GDK_PIXBUF_MODULE_FILE",
+            "GST_REGISTRY_REUSE_PLUGIN_SCANNER",
+            "GST_PLUGIN_SCANNER_1_0",
+            "GST_PTP_HELPER_1_0",
+            "GST_PLUGIN_SCANNER_0_10",
+            "GST_PTP_HELPER_0_10",
+            "GI_TYPELIB_PATH",
+        ] {
+            assert!(!cleaned.contains_key(removed), "expected {removed} to be removed");
+        }
+
+        assert_eq!(
+            cleaned.get("XDG_DATA_DIRS").map(String::as_str),
+            Some("/usr/local/share:/usr/share")
+        );
+        assert_eq!(
+            cleaned.get("PATH").map(String::as_str),
+            Some("/usr/local/bin:/usr/bin")
+        );
+        assert_eq!(cleaned.get("WAYLAND_DISPLAY").map(String::as_str), Some("wayland-1"));
+        assert_eq!(cleaned.get("DISPLAY").map(String::as_str), Some(":0"));
+        assert_eq!(cleaned.get("HOME").map(String::as_str), Some("/home/user"));
+    }
+
+    #[test]
+    fn clean_env_preserves_user_env_outside_appimage() {
+        let input: HashMap<String, String> = [
+            ("LD_PRELOAD", "/usr/lib/libgamemodeauto.so.0"),
+            ("GDK_BACKEND", "wayland"),
+            ("GTK_THEME", "Adwaita:dark"),
+            ("WAYLAND_DISPLAY", "wayland-1"),
+            ("LD_LIBRARY_PATH", "/opt/custom/lib"),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect();
+
+        let cleaned = clean_env_from(input);
+
+        assert_eq!(
+            cleaned.get("LD_PRELOAD").map(String::as_str),
+            Some("/usr/lib/libgamemodeauto.so.0")
+        );
+        assert_eq!(cleaned.get("GDK_BACKEND").map(String::as_str), Some("wayland"));
+        assert_eq!(cleaned.get("GTK_THEME").map(String::as_str), Some("Adwaita:dark"));
+        assert_eq!(cleaned.get("WAYLAND_DISPLAY").map(String::as_str), Some("wayland-1"));
+        assert!(!cleaned.contains_key("LD_LIBRARY_PATH"));
+    }
 }

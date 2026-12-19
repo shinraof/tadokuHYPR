@@ -99,7 +99,32 @@ impl SystemService {
     }
 
     #[cfg(not(windows))]
-    fn is_non_wine_wrapper(exe_lower: &str, proc_lower: &str) -> bool {
+    fn is_python_launcher_wrapper(
+        exe_lower: &str,
+        proc_lower: &str,
+        cmd_lower: &str,
+        is_wine_context: bool,
+    ) -> bool {
+        if !(exe_lower.starts_with("python") || proc_lower.starts_with("python")) {
+            return false;
+        }
+        is_wine_context
+            || cmd_lower.contains("umu-run")
+            || cmd_lower.contains("umu_run")
+            || cmd_lower.contains("umu-launcher")
+            || cmd_lower.contains("/proton")
+            || cmd_lower.contains("waitforexitandrun")
+            || cmd_lower.contains("steam-runtime")
+            || cmd_lower.contains(".exe")
+    }
+
+    #[cfg(not(windows))]
+    fn is_non_wine_wrapper(
+        exe_lower: &str,
+        proc_lower: &str,
+        cmd_lower: &str,
+        is_wine_context: bool,
+    ) -> bool {
         let is_exact_wrapper = |s: &str| {
             matches!(
                 s,
@@ -113,8 +138,6 @@ impl SystemService {
                     | "flatpak"
                     | "umu-run"
                     | "proton"
-                    | "python"
-                    | "python3"
                     | "pressure-vessel-wrap"
                     | "pressure-vessel-adverb"
                     | "pv-adverb"
@@ -124,11 +147,12 @@ impl SystemService {
                     | "gamescopereaper"
                     | "reaper"
                     | "steam-runtime-launch-client"
-            ) || s.starts_with("python")
-                || s.starts_with("pressure-vessel")
+            ) || s.starts_with("pressure-vessel")
         };
 
-        is_exact_wrapper(exe_lower) || is_exact_wrapper(proc_lower)
+        is_exact_wrapper(exe_lower)
+            || is_exact_wrapper(proc_lower)
+            || Self::is_python_launcher_wrapper(exe_lower, proc_lower, cmd_lower, is_wine_context)
     }
 
     #[cfg(not(windows))]
@@ -138,12 +162,69 @@ impl SystemService {
             || name_lower.contains("ithvnr")
     }
 
+    #[cfg(not(windows))]
+    fn is_safe_game_dir(dir: &str) -> bool {
+        let trimmed = dir.trim().trim_end_matches('/');
+        if trimmed.is_empty() {
+            return false;
+        }
+        if matches!(
+            trimmed,
+            "/" | "/bin"
+                | "/sbin"
+                | "/usr"
+                | "/usr/bin"
+                | "/usr/sbin"
+                | "/usr/local"
+                | "/usr/local/bin"
+                | "/opt"
+                | "/tmp"
+                | "/var"
+                | "/var/tmp"
+                | "/home"
+        ) {
+            return false;
+        }
+        if let Ok(home) = std::env::var("HOME") {
+            let home_trimmed = home.trim().trim_end_matches('/');
+            if !home_trimmed.is_empty() && trimmed == home_trimmed {
+                return false;
+            }
+        }
+        trimmed.split('/').filter(|seg| !seg.is_empty()).count() >= 2
+    }
+
+    #[cfg(not(windows))]
+    fn exe_is_inside_dir(exe_path_str: &str, dir: &str, dir_canon: Option<&str>) -> bool {
+        let exe_trimmed = exe_path_str.trim();
+        if exe_trimmed.is_empty() {
+            return false;
+        }
+        for candidate in [Some(dir), dir_canon].into_iter().flatten() {
+            let base = candidate.trim().trim_end_matches('/');
+            if base.is_empty() {
+                continue;
+            }
+            let prefix = format!("{}/", base);
+            if exe_trimmed.starts_with(&prefix) {
+                return true;
+            }
+        }
+        false
+    }
+
     #[cfg(all(test, not(windows)))]
-    fn is_wrapper_process(exe_name: &str, process_name: &str) -> bool {
+    fn is_wrapper_process(
+        exe_name: &str,
+        process_name: &str,
+        cmd: &str,
+        is_wine_context: bool,
+    ) -> bool {
         let exe_l = exe_name.to_ascii_lowercase();
         let proc_l = process_name.to_ascii_lowercase();
+        let cmd_l = cmd.replace('\\', "/").to_ascii_lowercase();
 
-        if Self::is_non_wine_wrapper(&exe_l, &proc_l)
+        if Self::is_non_wine_wrapper(&exe_l, &proc_l, &cmd_l, is_wine_context)
             || Self::is_wine_system_daemon(&exe_l)
             || Self::is_wine_system_daemon(&proc_l)
         {
@@ -299,6 +380,7 @@ impl SystemService {
         let exe_lower = exe_name.to_lowercase();
         let proc_lower = process_name.to_lowercase();
         let first_arg_lower = Self::cmd_first_arg_lower(cmd_args);
+        let cmd_lower = cmd_args.join(" ").replace('\\', "/").to_lowercase();
 
         if Self::is_wine_system_daemon(&proc_lower)
             || Self::is_wine_system_daemon(&exe_lower)
@@ -307,7 +389,7 @@ impl SystemService {
             return None;
         }
 
-        if Self::is_non_wine_wrapper(&exe_lower, &proc_lower) {
+        if Self::is_non_wine_wrapper(&exe_lower, &proc_lower, &cmd_lower, prefix_matches) {
             return None;
         }
 
@@ -316,7 +398,6 @@ impl SystemService {
             return Some(ProcessMatchQuality::ExactExe);
         }
 
-        let cmd_lower = cmd_args.join(" ").replace('\\', "/").to_lowercase();
         let cmd_matches_full = needles_lower
             .iter()
             .any(|n| !n.is_empty() && cmd_lower.contains(n.as_str()));
@@ -480,14 +561,16 @@ impl SystemService {
 
     /// Fallback discovery when a stub launcher or Wine/Proton process does not match
     /// `process_file_path` directly: prefers non-wrapper/non-daemon descendants of
-    /// `launcher_pid`, then any non-transient `.exe` Wine process in `expected_wineprefix`.
+    /// `launcher_pid`, then any non-transient `.exe` Wine process in `expected_wineprefix`,
+    /// then (in native mode only) a non-wrapper process whose executable lives inside `expected_game_dir`.
     pub fn find_fallback_game_pid(
         launcher_pid: Option<u32>,
         expected_wineprefix: Option<&str>,
+        expected_game_dir: Option<&str>,
     ) -> Option<Pid> {
         #[cfg(windows)]
         {
-            let _ = (launcher_pid, expected_wineprefix);
+            let _ = (launcher_pid, expected_wineprefix, expected_game_dir);
             None
         }
 
@@ -500,15 +583,29 @@ impl SystemService {
             let expected_prefix_norm = expected_wineprefix
                 .map(|p| p.trim().trim_end_matches('/').to_string())
                 .filter(|p| !p.is_empty());
+            let is_wine_context = expected_prefix_norm.is_some();
             let expected_prefix_canon = expected_prefix_norm.as_deref().and_then(|p| {
                 std::fs::canonicalize(p)
                     .ok()
                     .and_then(|c| c.to_str().map(|s| s.trim_end_matches('/').to_string()))
             });
+            let safe_game_dir = if is_wine_context {
+                None
+            } else {
+                expected_game_dir
+                    .map(|d| d.trim().trim_end_matches('/').to_string())
+                    .filter(|d| Self::is_safe_game_dir(d))
+            };
+            let safe_game_dir_canon = safe_game_dir.as_deref().and_then(|d| {
+                std::fs::canonicalize(d)
+                    .ok()
+                    .and_then(|c| c.to_str().map(|s| s.trim_end_matches('/').to_string()))
+            });
             let launcher_pid_t = launcher_pid.map(Pid::from_u32);
 
-            let mut best_descendant: Option<((bool, bool, bool), Pid)> = None;
+            let mut best_descendant: Option<((bool, bool, bool, bool), Pid)> = None;
             let mut best_prefix_exe: Option<Pid> = None;
+            let mut best_game_dir_pid: Option<Pid> = None;
 
             for process in s.processes().values() {
                 let pid = process.pid();
@@ -517,6 +614,7 @@ impl SystemService {
                     continue;
                 }
 
+                let exe_path_str = process.exe().and_then(|p| p.to_str()).unwrap_or("");
                 let exe_name = process
                     .exe()
                     .and_then(|p| p.file_name())
@@ -533,7 +631,7 @@ impl SystemService {
                 let first_arg_lower = Self::cmd_first_arg_lower(&cmd_args);
                 let cmd_lower = cmd_args.join(" ").replace('\\', "/").to_lowercase();
 
-                if Self::is_non_wine_wrapper(&exe_lower, &proc_lower)
+                if Self::is_non_wine_wrapper(&exe_lower, &proc_lower, &cmd_lower, is_wine_context)
                     || Self::is_wine_system_daemon(&proc_lower)
                     || Self::is_wine_system_daemon(&exe_lower)
                     || Self::is_wine_system_daemon(&first_arg_lower)
@@ -564,13 +662,18 @@ impl SystemService {
                     None => false,
                 };
 
+                let in_game_dir = safe_game_dir
+                    .as_deref()
+                    .map(|d| Self::exe_is_inside_dir(exe_path_str, d, safe_game_dir_canon.as_deref()))
+                    .unwrap_or(false);
+
                 let has_exe_hint = proc_lower.ends_with(".exe")
                     || first_arg_lower.ends_with(".exe")
                     || cmd_lower.contains(".exe");
 
                 if let Some(lpid) = launcher_pid_t {
                     if Self::is_descendant_of(&s, pid, lpid) {
-                        let score = (has_exe_hint, prefix_matches, is_wine_host);
+                        let score = (has_exe_hint, prefix_matches, is_wine_host, in_game_dir);
                         if best_descendant
                             .map(|(best_s, _)| score > best_s)
                             .unwrap_or(true)
@@ -587,9 +690,65 @@ impl SystemService {
                 {
                     best_prefix_exe = Some(pid);
                 }
+
+                if !is_wine_context && in_game_dir && best_game_dir_pid.is_none() {
+                    best_game_dir_pid = Some(pid);
+                }
             }
 
-            best_descendant.map(|(_, pid)| pid).or(best_prefix_exe)
+            best_descendant
+                .map(|(_, pid)| pid)
+                .or(best_prefix_exe)
+                .or(best_game_dir_pid)
+        }
+    }
+
+    pub fn is_pid_wrapper(pid: u32, is_wine_context: bool) -> bool {
+        #[cfg(windows)]
+        {
+            let _ = (pid, is_wine_context);
+            false
+        }
+
+        #[cfg(not(windows))]
+        {
+            use sysinfo::ProcessesToUpdate;
+
+            let target = Pid::from_u32(pid);
+            let mut s = System::new_with_specifics(
+                RefreshKind::nothing().with_processes(ProcessRefreshKind::everything()),
+            );
+            s.refresh_processes_specifics(
+                ProcessesToUpdate::Some(&[target]),
+                true,
+                ProcessRefreshKind::everything(),
+            );
+            let Some(process) = s.process(target) else {
+                return false;
+            };
+
+            let exe_lower = process
+                .exe()
+                .and_then(|p| p.file_name())
+                .and_then(|n| n.to_str())
+                .unwrap_or("")
+                .to_lowercase();
+            let proc_lower = process.name().to_str().unwrap_or("").to_lowercase();
+            let cmd_args: Vec<String> = process
+                .cmd()
+                .iter()
+                .filter_map(|arg| arg.to_str())
+                .map(|arg| arg.to_string())
+                .collect();
+            let first_arg_lower = Self::cmd_first_arg_lower(&cmd_args);
+            let cmd_lower = cmd_args.join(" ").replace('\\', "/").to_lowercase();
+
+            Self::is_non_wine_wrapper(&exe_lower, &proc_lower, &cmd_lower, is_wine_context)
+                || Self::is_wine_system_daemon(&proc_lower)
+                || Self::is_wine_system_daemon(&exe_lower)
+                || Self::is_wine_system_daemon(&first_arg_lower)
+                || (Self::is_wine_host_binary(&exe_lower)
+                    && matches!(proc_lower.as_str(), "wine" | "wine64"))
         }
     }
 
@@ -632,19 +791,71 @@ mod tests {
             "/Program Files/Key/siglus.exe"
         );
 
-        assert!(SystemService::is_wrapper_process("umu-run", "umu-run"));
-        assert!(SystemService::is_wrapper_process("pressure-vessel-wrap", "pv"));
-        assert!(SystemService::is_wrapper_process("python3.12", "python3"));
-        assert!(SystemService::is_wrapper_process("gamescope", "gamescope"));
-        assert!(SystemService::is_wrapper_process("firejail", "firejail"));
-        assert!(SystemService::is_wrapper_process("services.exe", "services.exe"));
-        assert!(SystemService::is_wrapper_process("wine", "wine"));
-        assert!(SystemService::is_wrapper_process("wine", "services.exe"));
+        assert!(SystemService::is_wrapper_process("umu-run", "umu-run", "umu-run game.exe", true));
+        assert!(SystemService::is_wrapper_process(
+            "pressure-vessel-wrap",
+            "pv",
+            "pressure-vessel-wrap",
+            true
+        ));
+        assert!(SystemService::is_wrapper_process(
+            "python3.12",
+            "python3",
+            "python3 /usr/bin/umu-run /mnt/games/VN/game.exe",
+            false
+        ));
+        assert!(SystemService::is_wrapper_process(
+            "python3.12",
+            "python3",
+            "python3 /mnt/games/MyVN/MyVN.py",
+            true
+        ));
+        assert!(SystemService::is_wrapper_process("gamescope", "gamescope", "gamescope", false));
+        assert!(SystemService::is_wrapper_process("firejail", "firejail", "firejail", false));
+        assert!(SystemService::is_wrapper_process(
+            "services.exe",
+            "services.exe",
+            "services.exe",
+            true
+        ));
+        assert!(SystemService::is_wrapper_process("wine", "wine", "wine game.exe", true));
+        assert!(SystemService::is_wrapper_process(
+            "wine",
+            "services.exe",
+            "services.exe",
+            true
+        ));
 
-        assert!(!SystemService::is_wrapper_process("wine64-preloader", "game.exe"));
-        assert!(!SystemService::is_wrapper_process("wine", "SiglusEngine.ex"));
-        assert!(!SystemService::is_wrapper_process("wine64", "game.exe"));
-        assert!(!SystemService::is_wrapper_process("siglusengine.exe", "siglusengine.exe"));
+        assert!(!SystemService::is_wrapper_process(
+            "python",
+            "python",
+            "/mnt/games/MyVN/lib/py3-linux-x86_64/python /mnt/games/MyVN/MyVN.py",
+            false
+        ));
+        assert!(!SystemService::is_wrapper_process(
+            "wine64-preloader",
+            "game.exe",
+            r"Z:\mnt\games\VN\game.exe",
+            true
+        ));
+        assert!(!SystemService::is_wrapper_process(
+            "wine",
+            "SiglusEngine.ex",
+            r"Z:\mnt\games\VN\SiglusEngine.exe",
+            true
+        ));
+        assert!(!SystemService::is_wrapper_process(
+            "wine64",
+            "game.exe",
+            r"Z:\mnt\games\VN\game.exe",
+            true
+        ));
+        assert!(!SystemService::is_wrapper_process(
+            "siglusengine.exe",
+            "siglusengine.exe",
+            "siglusengine.exe",
+            false
+        ));
     }
 
     #[cfg(not(windows))]
@@ -744,6 +955,92 @@ mod tests {
                 wrapper
             );
         }
+
+        assert_eq!(
+            SystemService::score_process_fields(
+                "/usr/bin/python3",
+                "python3",
+                "python3",
+                &[
+                    "python3".to_string(),
+                    "/usr/bin/umu-run".to_string(),
+                    "/mnt/games/VN/game.exe".to_string(),
+                ],
+                &needles,
+                basename.as_deref(),
+                &comm15,
+                false,
+            ),
+            None
+        );
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn matches_native_renpy_python_game_processes() {
+        let (exe_needles, exe_basename, exe_comm15) =
+            SystemService::build_needles_lower("/mnt/games/MyVN/lib/py3-linux-x86_64/python");
+        let exact = SystemService::score_process_fields(
+            "/mnt/games/MyVN/lib/py3-linux-x86_64/python",
+            "python",
+            "python",
+            &[
+                "/mnt/games/MyVN/lib/py3-linux-x86_64/python".to_string(),
+                "/mnt/games/MyVN/MyVN.py".to_string(),
+            ],
+            &exe_needles,
+            exe_basename.as_deref(),
+            &exe_comm15,
+            false,
+        );
+        assert_eq!(exact, Some(ProcessMatchQuality::ExactExe));
+
+        let (script_needles, script_basename, script_comm15) =
+            SystemService::build_needles_lower("/mnt/games/MyVN/MyVN.py");
+        let fuzzy = SystemService::score_process_fields(
+            "/mnt/games/MyVN/lib/py3-linux-x86_64/python",
+            "python",
+            "python",
+            &[
+                "/mnt/games/MyVN/lib/py3-linux-x86_64/python".to_string(),
+                "/mnt/games/MyVN/MyVN.py".to_string(),
+            ],
+            &script_needles,
+            script_basename.as_deref(),
+            &script_comm15,
+            false,
+        );
+        assert_eq!(fuzzy, Some(ProcessMatchQuality::CmdFuzzy));
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn validates_safe_game_dir_and_exe_containment() {
+        for unsafe_dir in ["/", "/usr/bin", "/tmp", "/home", "/mnt", ""] {
+            assert!(
+                !SystemService::is_safe_game_dir(unsafe_dir),
+                "expected '{unsafe_dir}' to be rejected"
+            );
+        }
+        if let Ok(home) = std::env::var("HOME") {
+            assert!(
+                !SystemService::is_safe_game_dir(&home),
+                "expected HOME '{home}' to be rejected"
+            );
+        }
+        assert!(SystemService::is_safe_game_dir("/mnt/games/MyVN"));
+        assert!(SystemService::is_safe_game_dir("/home/user/Games/MyVN/"));
+
+        assert!(SystemService::exe_is_inside_dir(
+            "/mnt/games/MyVN/lib/py3-linux-x86_64/MyVN",
+            "/mnt/games/MyVN",
+            None
+        ));
+        assert!(!SystemService::exe_is_inside_dir(
+            "/mnt/games/MyVN2/game",
+            "/mnt/games/MyVN",
+            None
+        ));
     }
 
     #[cfg(not(windows))]

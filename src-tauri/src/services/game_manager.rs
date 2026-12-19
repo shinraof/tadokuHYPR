@@ -205,6 +205,11 @@ impl<'a> GameManager<'a> {
     fn spawn_monitor(&self, game_id: String, game: Game, mut launched: LaunchedProcess) {
         let app_handle = self.app_handle.clone();
         tauri::async_runtime::spawn(async move {
+            let has_override = launched
+                .override_process_path
+                .as_deref()
+                .map(|s| !s.trim().is_empty())
+                .unwrap_or(false);
             let detect_needle = launched
                 .override_process_path
                 .clone()
@@ -216,12 +221,36 @@ impl<'a> GameManager<'a> {
                         game.process_file_path.clone()
                     }
                 });
+            let secondary_needle = if !has_override
+                && !game.exe_file_path.trim().is_empty()
+                && game.exe_file_path.trim() != detect_needle.trim()
+            {
+                Some(game.exe_file_path.trim().to_string())
+            } else {
+                None
+            };
+            let expected_game_dir = if launched.active_prefix_path.is_none() && !has_override {
+                launched
+                    .exit_script_cwd
+                    .clone()
+                    .filter(|s| !s.trim().is_empty())
+                    .or_else(|| {
+                        std::path::Path::new(game.exe_file_path.trim())
+                            .parent()
+                            .and_then(|p| p.to_str())
+                            .map(String::from)
+                    })
+            } else {
+                None
+            };
 
             let (pid, reason) = Self::find_pid(
                 &app_handle,
                 &game_id,
                 &detect_needle,
+                secondary_needle.as_deref(),
                 launched.active_prefix_path.as_deref(),
+                expected_game_dir.as_deref(),
                 launched.launcher_pid,
                 launched.use_launcher_pid_fallback,
                 &mut launched.exit_rx,
@@ -249,9 +278,29 @@ impl<'a> GameManager<'a> {
                 return;
             };
 
-            Self::set_game_state(&app_handle, &game_id, &game, pid, &detect_needle, &launched);
+            Self::set_game_state(
+                &app_handle,
+                &game_id,
+                &game,
+                pid,
+                &detect_needle,
+                secondary_needle,
+                expected_game_dir,
+                &launched,
+            );
             Self::start_tracking(&app_handle, &game_id);
         });
+    }
+
+    fn find_by_needles(
+        primary: &str,
+        secondary: Option<&str>,
+        expected_wineprefix: Option<&str>,
+    ) -> Option<Pid> {
+        SystemService::get_pid_from_process_path_scoped(primary, expected_wineprefix).or_else(|| {
+            secondary
+                .and_then(|sec| SystemService::get_pid_from_process_path_scoped(sec, expected_wineprefix))
+        })
     }
 
     fn is_launcher_alive(
@@ -283,26 +332,30 @@ impl<'a> GameManager<'a> {
         game_id: &str,
         exit_code: Option<i32>,
     ) -> String {
-        let last_stderr = app_handle
-            .state::<LaunchLogManager>()
-            .get_logs(game_id)
-            .into_iter()
+        let logs = app_handle.state::<LaunchLogManager>().get_logs(game_id);
+        let last_error_line = logs
+            .iter()
             .rev()
             .find(|entry| entry.stream == "stderr" && !entry.line.trim().is_empty())
+            .or_else(|| {
+                logs.iter()
+                    .rev()
+                    .find(|entry| entry.stream == "stdout" && !entry.line.trim().is_empty())
+            })
             .map(|entry| entry.line.trim().to_string());
 
-        match (exit_code, last_stderr) {
-            (Some(code), Some(stderr)) => format!(
+        match (exit_code, last_error_line) {
+            (Some(code), Some(line)) => format!(
                 "Launcher exited with code {}: {}. Check Launch & Runtime → Launch Logs.",
-                code, stderr
+                code, line
             ),
             (Some(code), None) => format!(
                 "Launcher exited with code {} before the game process appeared. Check Launch & Runtime → Launch Logs.",
                 code
             ),
-            (None, Some(stderr)) => format!(
+            (None, Some(line)) => format!(
                 "Timed out waiting for game process ({}). Check Launch & Runtime → Launch Logs.",
-                stderr
+                line
             ),
             (None, None) => {
                 "Timed out waiting for game process. Check Launch & Runtime → Launch Logs."
@@ -311,27 +364,33 @@ impl<'a> GameManager<'a> {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn find_pid(
         app_handle: &AppHandle,
         game_id: &str,
         process_path: &str,
+        secondary_process_path: Option<&str>,
         expected_wineprefix: Option<&str>,
+        expected_game_dir: Option<&str>,
         launcher_pid: Option<u32>,
         use_launcher_pid_fallback: bool,
         exit_rx: &mut Option<tokio::sync::watch::Receiver<Option<i32>>>,
     ) -> (Option<Pid>, Option<String>) {
         let max_attempts = 120u16; // 120 * 500ms = 60 seconds
+        let fallback_start = if use_launcher_pid_fallback { 3 } else { 10 };
         for attempt in 1..=max_attempts {
             if let Some(pid) =
-                SystemService::get_pid_from_process_path_scoped(process_path, expected_wineprefix)
+                Self::find_by_needles(process_path, secondary_process_path, expected_wineprefix)
             {
                 return (Some(pid), None);
             }
 
-            if attempt >= 10 {
-                if let Some(pid) =
-                    SystemService::find_fallback_game_pid(launcher_pid, expected_wineprefix)
-                {
+            if attempt >= fallback_start {
+                if let Some(pid) = SystemService::find_fallback_game_pid(
+                    launcher_pid,
+                    expected_wineprefix,
+                    expected_game_dir,
+                ) {
                     app_handle.state::<LaunchLogManager>().push(
                         app_handle,
                         game_id,
@@ -345,7 +404,7 @@ impl<'a> GameManager<'a> {
                 }
             }
 
-            if (use_launcher_pid_fallback && attempt >= 2) || attempt >= 30 {
+            if (use_launcher_pid_fallback && attempt >= 3) || attempt >= 30 {
                 if let Some(target) = Self::is_launcher_alive(launcher_pid, exit_rx) {
                     if !use_launcher_pid_fallback {
                         app_handle.state::<LaunchLogManager>().push(
@@ -376,12 +435,17 @@ impl<'a> GameManager<'a> {
                             ),
                         );
                         tokio::time::sleep(Duration::from_secs(2)).await;
-                        let final_pid = SystemService::get_pid_from_process_path_scoped(
+                        let final_pid = Self::find_by_needles(
                             process_path,
+                            secondary_process_path,
                             expected_wineprefix,
                         )
                         .or_else(|| {
-                            SystemService::find_fallback_game_pid(launcher_pid, expected_wineprefix)
+                            SystemService::find_fallback_game_pid(
+                                launcher_pid,
+                                expected_wineprefix,
+                                expected_game_dir,
+                            )
                         });
                         if let Some(pid) = final_pid {
                             return (Some(pid), None);
@@ -409,12 +473,15 @@ impl<'a> GameManager<'a> {
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn set_game_state(
         app_handle: &AppHandle,
         game_id: &str,
         game: &Game,
         pid: Pid,
         detect_needle: &str,
+        secondary_process_path: Option<String>,
+        game_dir: Option<String>,
         launched: &LaunchedProcess,
     ) {
         let managed = app_handle.state::<ManagedState>();
@@ -431,6 +498,8 @@ impl<'a> GameManager<'a> {
             launcher_pid: launched.launcher_pid,
             id: game_id.to_string(),
             process_file_path: detect_needle.to_string(),
+            secondary_process_path,
+            game_dir,
             active_prefix_path: launched.active_prefix_path.clone(),
             active_prefix_name: launched.active_prefix_name.clone(),
             exit_script: launched.exit_script.clone(),

@@ -569,7 +569,13 @@ pub async fn launch_native_game(
     let preview = build_native_plan(game, settings, options)?;
     if let Some(first_warn) = preview.warnings.first() {
         #[cfg(target_os = "linux")]
-        if game.launch_config.disable_network || game.launch_config.gamescope.enabled {
+        if game.launch_config.disable_network
+            || options
+                .gamescope_override
+                .as_ref()
+                .map(|g| g.enabled)
+                .unwrap_or(game.launch_config.gamescope.enabled)
+        {
             anyhow::bail!("{}", first_warn);
         }
         #[cfg(not(target_os = "linux"))]
@@ -626,7 +632,7 @@ pub async fn launch_native_game(
         exit_script_cwd: Some(preview.working_dir),
         exit_rx: Some(exit_rx),
         override_process_path: None,
-        use_launcher_pid_fallback: false,
+        use_launcher_pid_fallback: true,
         graceful_shutdown: false,
     })
 }

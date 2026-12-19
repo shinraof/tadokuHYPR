@@ -35,7 +35,15 @@ impl ProcessMonitor {
                     interval.tick().await;
                     tick_count += 1;
 
-                    let (pid, launcher_pid, process_path, active_prefix_path, playtime_mode) = {
+                    let (
+                        pid,
+                        launcher_pid,
+                        process_path,
+                        secondary_process_path,
+                        game_dir,
+                        active_prefix_path,
+                        playtime_mode,
+                    ) = {
                         let state = app_handle.state::<ManagedState>();
                         let mut state = state.lock()?;
                         let game_state = state
@@ -46,19 +54,45 @@ impl ProcessMonitor {
                             game_state.pid,
                             game_state.launcher_pid,
                             game_state.process_file_path.clone(),
+                            game_state.secondary_process_path.clone(),
+                            game_state.game_dir.clone(),
                             game_state.active_prefix_path.clone(),
                             state.settings.playtime_mode,
                         )
                     };
 
                     if launcher_pid == Some(pid) && tick_count % 3 == 0 {
-                        if let Some(real_pid) =
+                        let is_wine_context = active_prefix_path.is_some();
+                        let upgraded_pid =
                             crate::services::system::SystemService::get_pid_from_process_path_scoped(
                                 &process_path,
                                 active_prefix_path.as_deref(),
                             )
-                            .filter(|p| p.as_u32() != pid)
-                        {
+                            .or_else(|| {
+                                secondary_process_path.as_deref().and_then(|sec| {
+                                    crate::services::system::SystemService::get_pid_from_process_path_scoped(
+                                        sec,
+                                        active_prefix_path.as_deref(),
+                                    )
+                                })
+                            })
+                            .or_else(|| {
+                                if crate::services::system::SystemService::is_pid_wrapper(
+                                    pid,
+                                    is_wine_context,
+                                ) {
+                                    crate::services::system::SystemService::find_fallback_game_pid(
+                                        launcher_pid,
+                                        active_prefix_path.as_deref(),
+                                        game_dir.as_deref(),
+                                    )
+                                } else {
+                                    None
+                                }
+                            })
+                            .filter(|p| p.as_u32() != pid);
+
+                        if let Some(real_pid) = upgraded_pid {
                             debug!(
                                 "Classic monitor: upgraded fallback launcher PID {} to game PID {}",
                                 pid,
@@ -82,17 +116,31 @@ impl ProcessMonitor {
                     let process_exists = system.process(Pid::from_u32(pid)).is_some();
 
                     if !process_exists {
-                        // Check if a child / preloader process is running under the configured path
-                        // or as another non-daemon .exe inside the same prefix.
+                        // Check if a child / preloader process is running under the configured path,
+                        // secondary exe path, or as another non-daemon process in the same prefix/game dir.
+                        let fallback_game_dir = if launcher_pid == Some(pid) {
+                            game_dir.as_deref()
+                        } else {
+                            None
+                        };
                         let new_pid =
                             crate::services::system::SystemService::get_pid_from_process_path_scoped(
                                 &process_path,
                                 active_prefix_path.as_deref(),
                             )
                             .or_else(|| {
+                                secondary_process_path.as_deref().and_then(|sec| {
+                                    crate::services::system::SystemService::get_pid_from_process_path_scoped(
+                                        sec,
+                                        active_prefix_path.as_deref(),
+                                    )
+                                })
+                            })
+                            .or_else(|| {
                                 crate::services::system::SystemService::find_fallback_game_pid(
                                     None,
                                     active_prefix_path.as_deref(),
+                                    fallback_game_dir,
                                 )
                             });
                         if let Some(new_pid) = new_pid.filter(|p| p.as_u32() != pid) {
