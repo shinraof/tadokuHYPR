@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=Tadoku
+Comment=A Visual Novel manager and stats tracker
+Exec=/usr/bin/tadoku %U
+Icon=tadoku
+Terminal=false
+Type=Application
+Categories=Game;Utility;
+StartupWMClass=tadoku
