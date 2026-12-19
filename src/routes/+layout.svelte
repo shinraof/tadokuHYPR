@@ -57,9 +57,12 @@
 
     unlistenGameNotDetected = await listen(
       'game_not_detected',
-      (e: Event<{ id: string; title: string }>) => {
+      (e: Event<{ id: string; title: string; reason?: string }>) => {
         toast.error(`Game isn't detected: ${e.payload.title}`, {
-          duration: Number.POSITIVE_INFINITY,
+          description:
+            e.payload.reason ||
+            'Check Launch & Runtime → Launch Logs for details.',
+          duration: 15000,
         });
       },
     );
