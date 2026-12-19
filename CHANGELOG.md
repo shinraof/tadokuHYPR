@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.13.0 (2026-12-19)
+
+**Full Changelog**: https://github.com/shinraof/tadokuHYPR/compare/app-v1.12.1...app-v1.13.0
+
 ## 1.12.1 (2026-12-04)
 
 ## What's Changed
