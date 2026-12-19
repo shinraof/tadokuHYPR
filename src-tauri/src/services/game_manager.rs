@@ -217,7 +217,7 @@ impl<'a> GameManager<'a> {
                     }
                 });
 
-            let pid = Self::find_pid(
+            let (pid, reason) = Self::find_pid(
                 &app_handle,
                 &game_id,
                 &detect_needle,
@@ -229,12 +229,19 @@ impl<'a> GameManager<'a> {
             .await;
 
             let Some(pid) = pid else {
-                error!("Timeout or early exit: couldn't find process for {}", game_id);
+                let reason = reason.unwrap_or_else(|| {
+                    "Check Launch & Runtime → Launch Logs for details.".to_string()
+                });
+                error!(
+                    "Timeout or early exit: couldn't find process for {} ({})",
+                    game_id, reason
+                );
                 if let Err(e) = app_handle.emit(
                     "game_not_detected",
                     json!({
                         "id": game_id,
                         "title": game.title,
+                        "reason": reason,
                     }),
                 ) {
                     error!("Error emitting game_not_detected event: {}", e);
@@ -247,6 +254,63 @@ impl<'a> GameManager<'a> {
         });
     }
 
+    fn is_launcher_alive(
+        launcher_pid: Option<u32>,
+        exit_rx: &Option<tokio::sync::watch::Receiver<Option<i32>>>,
+    ) -> Option<Pid> {
+        let lpid = launcher_pid?;
+        let still_unexited = exit_rx
+            .as_ref()
+            .map(|rx| rx.borrow().is_none())
+            .unwrap_or(true);
+        if !still_unexited {
+            return None;
+        }
+        let target = Pid::from_u32(lpid);
+        let mut sys = System::new_with_specifics(
+            RefreshKind::nothing().with_processes(ProcessRefreshKind::everything()),
+        );
+        sys.refresh_processes_specifics(
+            ProcessesToUpdate::Some(&[target]),
+            true,
+            ProcessRefreshKind::everything(),
+        );
+        sys.process(target).map(|_| target)
+    }
+
+    fn build_not_detected_reason(
+        app_handle: &AppHandle,
+        game_id: &str,
+        exit_code: Option<i32>,
+    ) -> String {
+        let last_stderr = app_handle
+            .state::<LaunchLogManager>()
+            .get_logs(game_id)
+            .into_iter()
+            .rev()
+            .find(|entry| entry.stream == "stderr" && !entry.line.trim().is_empty())
+            .map(|entry| entry.line.trim().to_string());
+
+        match (exit_code, last_stderr) {
+            (Some(code), Some(stderr)) => format!(
+                "Launcher exited with code {}: {}. Check Launch & Runtime → Launch Logs.",
+                code, stderr
+            ),
+            (Some(code), None) => format!(
+                "Launcher exited with code {} before the game process appeared. Check Launch & Runtime → Launch Logs.",
+                code
+            ),
+            (None, Some(stderr)) => format!(
+                "Timed out waiting for game process ({}). Check Launch & Runtime → Launch Logs.",
+                stderr
+            ),
+            (None, None) => {
+                "Timed out waiting for game process. Check Launch & Runtime → Launch Logs."
+                    .to_string()
+            }
+        }
+    }
+
     async fn find_pid(
         app_handle: &AppHandle,
         game_id: &str,
@@ -255,55 +319,80 @@ impl<'a> GameManager<'a> {
         launcher_pid: Option<u32>,
         use_launcher_pid_fallback: bool,
         exit_rx: &mut Option<tokio::sync::watch::Receiver<Option<i32>>>,
-    ) -> Option<Pid> {
+    ) -> (Option<Pid>, Option<String>) {
         let max_attempts = 120u16; // 120 * 500ms = 60 seconds
         for attempt in 1..=max_attempts {
             if let Some(pid) =
                 SystemService::get_pid_from_process_path_scoped(process_path, expected_wineprefix)
             {
-                return Some(pid);
+                return (Some(pid), None);
             }
 
-            if use_launcher_pid_fallback && attempt >= 2 {
-                if let Some(lpid) = launcher_pid {
-                    let still_unexited = exit_rx
-                        .as_ref()
-                        .map(|rx| rx.borrow().is_none())
-                        .unwrap_or(true);
-                    if still_unexited {
-                        let target = Pid::from_u32(lpid);
-                        let mut sys = System::new_with_specifics(
-                            RefreshKind::nothing().with_processes(ProcessRefreshKind::everything()),
+            if attempt >= 10 {
+                if let Some(pid) =
+                    SystemService::find_fallback_game_pid(launcher_pid, expected_wineprefix)
+                {
+                    app_handle.state::<LaunchLogManager>().push(
+                        app_handle,
+                        game_id,
+                        "system",
+                        format!(
+                            "Detected running game process PID {} via fallback discovery.",
+                            pid.as_u32()
+                        ),
+                    );
+                    return (Some(pid), None);
+                }
+            }
+
+            if (use_launcher_pid_fallback && attempt >= 2) || attempt >= 30 {
+                if let Some(target) = Self::is_launcher_alive(launcher_pid, exit_rx) {
+                    if !use_launcher_pid_fallback {
+                        app_handle.state::<LaunchLogManager>().push(
+                            app_handle,
+                            game_id,
+                            "system",
+                            format!(
+                                "Launcher PID {} is still active; tracking it while waiting for game process.",
+                                target.as_u32()
+                            ),
                         );
-                        sys.refresh_processes_specifics(
-                            ProcessesToUpdate::Some(&[target]),
-                            true,
-                            ProcessRefreshKind::everything(),
-                        );
-                        if sys.process(target).is_some() {
-                            return Some(target);
-                        }
                     }
+                    return (Some(target), None);
                 }
             }
 
             if let Some(rx) = exit_rx {
                 let exit_code = *rx.borrow();
                 if let Some(code) = exit_code {
-                    if code != 0 {
+                    if code != 0 || attempt >= 20 {
                         app_handle.state::<LaunchLogManager>().push(
                             app_handle,
                             game_id,
                             "system",
                             format!(
-                                "Launcher exited early with code {} before game process was detected; performing final check...",
+                                "Launcher exited with code {} before game process was detected; performing final check...",
                                 code
                             ),
                         );
                         tokio::time::sleep(Duration::from_secs(2)).await;
-                        return SystemService::get_pid_from_process_path_scoped(
+                        let final_pid = SystemService::get_pid_from_process_path_scoped(
                             process_path,
                             expected_wineprefix,
+                        )
+                        .or_else(|| {
+                            SystemService::find_fallback_game_pid(launcher_pid, expected_wineprefix)
+                        });
+                        if let Some(pid) = final_pid {
+                            return (Some(pid), None);
+                        }
+                        return (
+                            None,
+                            Some(Self::build_not_detected_reason(
+                                app_handle,
+                                game_id,
+                                Some(code),
+                            )),
                         );
                     }
                 }
@@ -314,7 +403,10 @@ impl<'a> GameManager<'a> {
             }
             tokio::time::sleep(Duration::from_millis(500)).await;
         }
-        None
+        (
+            None,
+            Some(Self::build_not_detected_reason(app_handle, game_id, None)),
+        )
     }
 
     fn set_game_state(

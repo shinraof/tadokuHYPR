@@ -30,10 +30,12 @@ impl ProcessMonitor {
                 interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
                 interval.tick().await; // skip first immediate tick
 
+                let mut tick_count = 0u64;
                 loop {
                     interval.tick().await;
+                    tick_count += 1;
 
-                    let (pid, process_path, active_prefix_path, playtime_mode) = {
+                    let (pid, launcher_pid, process_path, active_prefix_path, playtime_mode) = {
                         let state = app_handle.state::<ManagedState>();
                         let mut state = state.lock()?;
                         let game_state = state
@@ -42,11 +44,34 @@ impl ProcessMonitor {
                             .ok_or(anyhow!("Couldn't find the game"))?;
                         (
                             game_state.pid,
+                            game_state.launcher_pid,
                             game_state.process_file_path.clone(),
                             game_state.active_prefix_path.clone(),
                             state.settings.playtime_mode,
                         )
                     };
+
+                    if launcher_pid == Some(pid) && tick_count % 3 == 0 {
+                        if let Some(real_pid) =
+                            crate::services::system::SystemService::get_pid_from_process_path_scoped(
+                                &process_path,
+                                active_prefix_path.as_deref(),
+                            )
+                            .filter(|p| p.as_u32() != pid)
+                        {
+                            debug!(
+                                "Classic monitor: upgraded fallback launcher PID {} to game PID {}",
+                                pid,
+                                real_pid.as_u32()
+                            );
+                            if let Ok(mut state) = app_handle.state::<ManagedState>().lock() {
+                                if let Some(ref mut game_state) = state.game {
+                                    game_state.pid = real_pid.as_u32();
+                                }
+                            }
+                            continue;
+                        }
+                    }
 
                     system.refresh_processes_specifics(
                         ProcessesToUpdate::Some(&[Pid::from_u32(pid)]),
@@ -58,11 +83,18 @@ impl ProcessMonitor {
 
                     if !process_exists {
                         // Check if a child / preloader process is running under the configured path
+                        // or as another non-daemon .exe inside the same prefix.
                         let new_pid =
                             crate::services::system::SystemService::get_pid_from_process_path_scoped(
                                 &process_path,
                                 active_prefix_path.as_deref(),
-                            );
+                            )
+                            .or_else(|| {
+                                crate::services::system::SystemService::find_fallback_game_pid(
+                                    None,
+                                    active_prefix_path.as_deref(),
+                                )
+                            });
                         if let Some(new_pid) = new_pid.filter(|p| p.as_u32() != pid) {
                             debug!(
                                 "Classic monitor: PID changed from {} to {}",
