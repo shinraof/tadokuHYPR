@@ -88,3 +88,28 @@ jobs:
           APPIMAGE_PATH="$(find src-tauri/target/release/bundle/appimage -name '*.AppImage' | head -n1)"
           bash scripts/patch-appimage-wayland.sh "$APPIMAGE_PATH"
           gh release upload "${{ github.ref_name }}" "$APPIMAGE_PATH" --clobber
+
+  publish-arch:
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build native Arch Linux package
+        run: |
+          mkdir -p dist-arch
+          docker run --rm \
+            -v "${{ github.workspace }}:/work" \
+            archlinux:base-devel \
+            bash /work/scripts/build-arch-pkg.sh
+
+      - name: Upload Arch Linux package to release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          PKG_PATH="$(find dist-arch -maxdepth 1 -name '*.pkg.tar.zst' | head -n1)"
+          test -n "$PKG_PATH"
+          echo "Uploading $PKG_PATH to release ${{ github.ref_name }}"
+          gh release upload "${{ github.ref_name }}" "$PKG_PATH" packaging/arch/PKGBUILD --clobber

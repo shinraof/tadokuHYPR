@@ -1,0 +1,64 @@
+# Maintainer: shinraof <https://github.com/shinraof/tadokuHYPR>
+pkgname=tadoku-hypr
+pkgver=1.12.1 # x-release-please-version
+pkgrel=1
+pkgdesc="Visual Novel manager and stats tracker with Linux Wine/Proton, emulator, texthooker, and Google Drive save sync support"
+arch=('x86_64')
+url="https://github.com/shinraof/tadokuHYPR"
+license=('MIT')
+depends=(
+  'gtk3'
+  'webkit2gtk-4.1'
+  'libayatana-appindicator'
+  'librsvg'
+  'openssl'
+  'xz'
+  'xdg-utils'
+  'hicolor-icon-theme'
+  'gvfs'
+)
+makedepends=(
+  'rust'
+  'pkgconf'
+  'patchelf'
+)
+optdepends=(
+  'umu-launcher: Run Proton-GE, Proton-CachyOS, and Proton-Salkim prefixes'
+  'winetricks: Install Windows runtime verbs into Wine/Proton prefixes'
+  'cabextract: Extract cabinet archives for winetricks'
+  'gamescope: Micro-compositor wrapper for per-game scaling'
+  'firejail: Per-game network isolation'
+  'xdg-desktop-portal-gtk: Native portal file dialog on Wayland/Hyprland'
+)
+provides=('tadoku')
+conflicts=('tadoku' 'tadoku-bin' 'tadoku-git')
+options=('!lto' '!debug')
+source=("$pkgname-$pkgver.tar.gz::https://github.com/shinraof/tadokuHYPR/archive/refs/tags/app-v$pkgver.tar.gz")
+sha256sums=('SKIP')
+
+build() {
+  cd "$srcdir"/tadokuHYPR-*
+  if ! command -v bun >/dev/null 2>&1; then
+    echo "ERROR: 'bun' is required to build the frontend (install bun-bin from AUR or https://bun.sh)." >&2
+    return 1
+  fi
+
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR="$PWD/src-tauri/target"
+
+  bun install
+  bun run tauri build --no-bundle --ci
+}
+
+package() {
+  cd "$srcdir"/tadokuHYPR-*
+
+  install -Dm755 "src-tauri/target/release/tadoku" "$pkgdir/usr/bin/tadoku"
+  install -Dm644 "packaging/arch/tadoku.desktop" "$pkgdir/usr/share/applications/tadoku.desktop"
+  install -Dm644 "src-tauri/icons/32x32.png" "$pkgdir/usr/share/icons/hicolor/32x32/apps/tadoku.png"
+  install -Dm644 "src-tauri/icons/64x64.png" "$pkgdir/usr/share/icons/hicolor/64x64/apps/tadoku.png"
+  install -Dm644 "src-tauri/icons/128x128.png" "$pkgdir/usr/share/icons/hicolor/128x128/apps/tadoku.png"
+  install -Dm644 "src-tauri/icons/128x128@2x.png" "$pkgdir/usr/share/icons/hicolor/256x256/apps/tadoku.png"
+  install -Dm644 "src-tauri/icons/icon.png" "$pkgdir/usr/share/icons/hicolor/512x512/apps/tadoku.png"
+  install -Dm644 "LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}
